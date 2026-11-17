@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { money, day } from '../format.js';
 import { Wizard } from './wizard.js';
 import { checkSentence, statusSentence } from './plain.js';
-import { splitChecks, decideOptions, suggestedNote, noteReady, quantityRows, isConflict, remainingAfter, stateSentence } from './review.js';
+import { splitChecks, decideOptions, suggestedNote, noteReady, quantityRows, isConflict, remainingAfter, stateSentence, nextInQueue } from './review.js';
 import { Disputes, Documents } from '../views/Invoices.jsx';
 
 // "Review an invoice": what the agent found, decide, add a note, done. Every
@@ -27,6 +27,13 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const [sending, setSending] = useState(false);
   const [changed, setChanged] = useState(null); // the server's message after a 409
   const [remaining, setRemaining] = useState(null);
+  const [queue, setQueue] = useState([]); // this person's invoices to decide, in order (for "Skip")
+  useEffect(() => {
+    api
+      .myTasks()
+      .then((t) => setQueue(t?.tasks?.invoices?.ids || []))
+      .catch(() => setQueue([]));
+  }, []);
 
   const load = useCallback(
     () =>
@@ -106,6 +113,11 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
     <Wizard title={title} steps={STEPS} step={Math.min(step, 4)} onExit={onExit} busy={sending} {...nav}>
       {step === 1 && (
         <div className="review-found">
+          {nextInQueue(queue, id) && (
+            <button className="link review-full" onClick={() => go({ screen: 'review', id: nextInQueue(queue, id), step: 1 })}>
+              Skip: next invoice ({remainingAfter(queue, id).length} more waiting)
+            </button>
+          )}
           {changed && (
             <p className="banner" role="alert">
               This invoice changed; here’s the latest. {changed}

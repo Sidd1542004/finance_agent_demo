@@ -136,3 +136,12 @@ test('step 1 sentence: plain words from the state, no check codes, readable date
   );
   assert.equal(stateSentence(null), '');
 });
+
+test('skip: the next invoice in the person’s order, wrapping to the first; none when it is the only one', async () => {
+  const { nextInQueue } = await import('../src/simple/review.js');
+  assert.equal(nextInQueue(['a', 'b', 'c'], 'a'), 'b');
+  assert.equal(nextInQueue(['a', 'b', 'c'], 'c'), 'a');
+  assert.equal(nextInQueue(['a', 'b'], 'x'), 'a', 'not in the list (just decided): the first');
+  assert.equal(nextInQueue(['a'], 'a'), null);
+  assert.equal(nextInQueue([], 'a'), null);
+});

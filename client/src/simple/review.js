@@ -81,5 +81,13 @@ export function stateSentence(state) {
 /** Was the action refused because the invoice changed meanwhile (compare-and-set)? */
 export const isConflict = (err) => err?.status === 409;
 
+/** The next invoice to look at after this one (Skip): the following one in the order, or the first. */
+export function nextInQueue(ids = [], current) {
+  const others = ids.filter((x) => x !== current);
+  if (!others.length) return null;
+  const i = ids.indexOf(current);
+  return i >= 0 && i + 1 < ids.length ? ids[i + 1] : others[0];
+}
+
 /** The remaining invoices for this person after this one, in their order. */
 export const remainingAfter = (ids = [], current) => ids.filter((id) => id !== current);
