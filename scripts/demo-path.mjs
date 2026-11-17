@@ -1,0 +1,154 @@
+// The Simple mode demo path (docs/demo-script.md), end to end in a real browser.
+// Fails on any console error, page error or HTTP 5xx; saves every step at desktop
+// (1280 px) and phone (390 px) width.
+//
+// Local only, on a throwaway database (never Production, never server/.env's database):
+//   1. a local MongoDB, and the API with DEMO_MODE=true, SUPPLIER_EMAIL_MODE=outbox,
+//      MONGODB_URI=mongodb://127.0.0.1:<port>/<throwaway db> (set in the shell; dotenv
+//      does not override it) and CORS_ORIGINS=http://localhost:4173;
+//   2. `node scripts/simple-demo-seed.mjs server` (same shell): the demo accounts and a fresh demo month;
+//   3. the built client: `npm run build --prefix client && npx --prefix client vite preview --port 4173`;
+//   4. Playwright (not a project dependency): `npm i playwright@1.57.0` in a scratch folder, copy
+//      this file there and run `node demo-path.mjs <repo>/docs/screenshots`.
+//
+//   reviewer: Home -> Add an invoice (sample) -> Review SCP-7731 -> Ask the supplier -> Send (outbox)
+//             -> review HOS-10517 -> Put on hold (hold is a reviewer action)
+//   approver: Home -> review BG-2026-0914 (the clean, large invoice) -> Approve
+//   payer:    Home -> "Payments to schedule" opens the existing Payments screen
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+
+const BASE = 'http://localhost:4173';
+const OUT = process.argv[2];
+fs.mkdirSync(OUT, { recursive: true });
+const DESKTOP = { width: 1280, height: 900 };
+const PHONE = { width: 390, height: 844 };
+// A full-page screenshot draws the sticky Back/Next bar where the screen was; put it at the end instead.
+const FLAT = '.wizard-nav { position: static !important; }';
+const problems = [];
+const shots = [];
+let n = 0;
+
+const browser = await chromium.launch();
+async function signIn(email) {
+  const context = await browser.newContext({ viewport: DESKTOP });
+  const page = await context.newPage();
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console (${email}): ${m.text()}`));
+  page.on('pageerror', (e) => problems.push(`page error (${email}): ${e.message}`));
+  page.on('response', (r) => r.status() >= 500 && problems.push(`HTTP ${r.status()} ${r.url()}`));
+  await page.goto(BASE);
+  await page.fill('#l-email', email);
+  await page.fill('#l-password', 'demo password 2026');
+  await page.click('button[type=submit]');
+  await page.locator('.simple-home h1').waitFor();
+  return page;
+}
+async function shot(page, name) {
+  n += 1;
+  const base = `${String(n).padStart(2, '0')}-${name}`;
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${OUT}/${base}-desktop.png`, fullPage: true, style: FLAT });
+  await page.setViewportSize(PHONE);
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${OUT}/${base}-phone.png`, fullPage: true, style: FLAT });
+  await page.setViewportSize(DESKTOP);
+  shots.push(base);
+  console.log(`shot ${base}`);
+}
+// As the demo script says: Home -> Review now -> "Skip: next invoice" until the title names it.
+const reviewBySkipping = async (page, number) => {
+  if (!(await page.locator('.simple-home h1').count())) await page.getByRole('button', { name: '← Back to my tasks' }).click();
+  await page.locator('.simple-card-invoices').getByRole('button', { name: 'Review now' }).click();
+  for (let skips = 0; skips < 12; skips += 1) {
+    await page.getByText('Step 1 of 4: What the agent found').waitFor();
+    const title = await page.locator('.wizard-title').textContent();
+    if (title.includes(number)) return skips;
+    await page.getByRole('button', { name: /^Skip: next invoice/ }).click();
+    await page.waitForFunction((t) => document.querySelector('.wizard-title')?.textContent !== t, title);
+  }
+  throw new Error(`${number} not reached by skipping`);
+};
+
+// ----- reviewer -----
+const rita = await signIn('rita@demo.example');
+await shot(rita, 'reviewer-home');
+await rita.getByRole('button', { name: 'Add an invoice' }).click();
+await rita.getByText('Step 1 of 3: Choose an invoice').waitFor();
+await shot(rita, 'add-choose');
+await rita.locator('.simple-sample', { hasText: 'Bills for more than was delivered' }).click();
+await rita.getByRole('button', { name: 'See the result' }).waitFor({ timeout: 90000 });
+await shot(rita, 'add-agent-checks');
+await rita.getByRole('button', { name: 'See the result' }).click();
+await rita.getByText('Step 3 of 3: The result').waitFor();
+console.log('add result:', await rita.locator('.simple-result-sentence').textContent());
+await shot(rita, 'add-result');
+await rita.getByRole('button', { name: 'Review now' }).click();
+await rita.getByText('Step 1 of 4: What the agent found').waitFor();
+console.log('review title:', await rita.locator('.wizard-title').textContent());
+console.log('review sentence:', await rita.locator('.review-sentence').textContent());
+await shot(rita, 'review-scp-found');
+await rita.getByRole('button', { name: 'Decide' }).click();
+await rita.getByText('Step 2 of 4: Decide').waitFor();
+console.log('reviewer options (SCP-7731):', (await rita.locator('.review-option strong').allTextContents()).join(' | '));
+await rita.getByRole('radio', { name: /Ask the supplier/ }).check();
+await rita.getByRole('button', { name: 'Draft query to supplier' }).click();
+await rita.getByText('Query to supplier: draft').waitFor({ timeout: 30000 });
+console.log('draft label:', await rita.locator('.dispute-label').textContent());
+await shot(rita, 'ask-supplier-draft');
+await rita.locator('.dispute').getByRole('button', { name: 'Send', exact: true }).click();
+await rita.getByText('Query to supplier: sent').waitFor({ timeout: 30000 });
+console.log('sent:', await rita.locator('.dispute-sent p').first().textContent());
+console.log('outbox note:', await rita.locator('.dispute-sent .hint').first().textContent());
+await shot(rita, 'ask-supplier-sent-outbox');
+console.log('skips to HOS-10517 (reviewer):', await reviewBySkipping(rita, 'HOS-10517'));
+await shot(rita, 'review-hos-found');
+await rita.getByRole('button', { name: 'Decide' }).click();
+await rita.getByRole('radio', { name: /Put on hold/ }).check();
+await shot(rita, 'review-hos-decide-hold');
+await rita.getByRole('button', { name: 'Add a note' }).click();
+await rita.fill('#review-note', 'On hold: asking the supplier to confirm the chair price.');
+await shot(rita, 'review-hos-note');
+await rita.getByRole('button', { name: /Confirm: Put on hold/ }).click();
+await rita.getByText('Step 4 of 4: Done').waitFor();
+console.log('hold done:', (await rita.locator('.review-done').innerText()).replace(/\n+/g, ' '));
+await shot(rita, 'review-hos-done');
+
+// ----- approver -----
+const priya = await signIn('priya@demo.example');
+// The invoice added today must not shrink "Handled by the agent" to one invoice.
+const handled = (await priya.locator('.simple-handled').innerText()).replace(/\n+/g, ' ');
+console.log('handled (after adding one today):', handled);
+if (!/\b10 invoices checked/.test(handled)) problems.push(`"Handled by the agent" changed after adding an invoice: ${handled}`);
+await shot(priya, 'approver-home');
+console.log('skips to BG-2026-0914 (approver):', await reviewBySkipping(priya, 'BG-2026-0914'));
+await shot(priya, 'review-bg-found');
+await priya.getByRole('button', { name: 'Decide' }).click();
+console.log('approver options (BG-2026-0914):', (await priya.locator('.review-option strong').allTextContents()).join(' | '));
+await priya
+  .getByRole('radio', { name: /^Approve/ })
+  .first()
+  .check();
+await shot(priya, 'review-bg-decide-approve');
+await priya.getByRole('button', { name: 'Add a note' }).click();
+await shot(priya, 'review-bg-note');
+await priya.getByRole('button', { name: /Confirm: Approve/ }).click();
+await priya.getByText('Step 4 of 4: Done').waitFor();
+console.log('approve done:', (await priya.locator('.review-done').innerText()).replace(/\n+/g, ' '));
+await shot(priya, 'review-bg-done');
+
+// ----- payer -----
+const sam = await signIn('sam@demo.example');
+console.log('payer cards:', (await sam.locator('.simple-card h3').allTextContents()).join(' | '));
+await shot(sam, 'payer-home');
+await sam.locator('.simple-card-payments').getByRole('button', { name: 'Open payments' }).click();
+await sam.getByRole('navigation', { name: 'Workflows' }).waitFor();
+console.log('payer lands on:', await sam.locator('.mainnav-item[aria-current=page]').textContent());
+await shot(sam, 'payer-payments-screen');
+
+await browser.close();
+fs.writeFileSync(
+  `${OUT}/README.md`,
+  `# Simple mode demo path: screenshots\n\nTaken by the Playwright run of the demo path on a fresh demo month (local database, no AI key, simulated bank and outbox only). Each step at desktop (1280 px) and phone (390 px) width.\n\n${shots.map((s) => `- ${s}: [desktop](${s}-desktop.png), [phone](${s}-phone.png)`).join('\n')}\n`,
+);
+console.log(problems.length ? `PROBLEMS:\n${problems.join('\n')}` : `no console errors; ${shots.length} steps, ${shots.length * 2} screenshots`);
+process.exit(problems.length ? 1 : 0);

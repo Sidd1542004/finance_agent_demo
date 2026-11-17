@@ -1,0 +1,111 @@
+# Simple mode demo: 12-minute run-through
+
+Three people, three browser windows: **Rita (reviewer)**, **Priya (approver)** and **Sam (payer)**.
+The path below was run end to end by `scripts/demo-path.mjs` on a fresh demo month, with no console
+errors. The screenshots of every step are in [screenshots/](screenshots/README.md) (desktop and phone).
+
+## Before the meeting (10 minutes, not shown)
+
+1. **Environment.** One with `DEMO_MODE=true`, the simulated bank and `SUPPLIER_EMAIL_MODE=outbox`
+   (nothing is emailed). Do not use Production.
+2. **Accounts.** As an administrator, open **Full view → Admin** and make three users, each with one
+   role: a reviewer, an approver and a payer. They must be three different people: the approver
+   cannot schedule the payment for an invoice they approved.
+3. **Fresh demo month.** As the administrator, press **Load demo month** in the top bar. It deletes
+   everything and loads the September/October demo invoices. Wait for it to finish.
+4. **Three windows that don't share a sign-in.** Windows of the same browser share the session, so
+   use, for example, Chrome, a Chrome incognito window and Edge (or three Chrome profiles). Sign in
+   as Rita, Priya and Sam, one per window. Each lands on **Simple** mode, "What needs you today".
+5. Check: Rita sees **7 invoices to decide**, Priya **7**, Sam **All clear**.
+
+If the AI reader is on (a Groq key is set), two things look different from the screenshots: the
+supplier email is drafted by the AI (the label says so) instead of the template, and BG-2026-0914
+may show no problems at all. The steps are the same.
+
+## The run-through
+
+### 0:00 to 1:00: the idea (Rita's window)
+
+**Say:** "Every invoice is checked by the agent before a person sees it. Each person only gets
+what needs them today. Here are three of them: a reviewer, an approver and a payer."
+
+### 1:00 to 2:30: Home (Rita)
+
+Point at, top to bottom:
+
+- **The briefing line.** "How much is overdue, how much cash is needed in the next 7 days, and how
+  much is still waiting for a decision. The figures come from the system, not the AI."
+- **The cards.** "One card per kind of work, with the count. Rita has 7 invoices to decide."
+- **Handled by the agent.** "What the agent did in the busiest month: invoices checked, the problems
+  it caught by type and their value. The hours saved are an estimate at 6 minutes per invoice, and
+  it says so."
+- **Simple / Full view** (top bar). "Everything that was there before is still one click away. The
+  choice is remembered for each person."
+
+### 2:30 to 4:30: add an invoice (Rita)
+
+1. Click **Add an invoice**.
+2. Pick the sample **"Bills for more than was delivered"** (Southern Cross Pallets, SCP-7731).
+3. **Step 2, the agent checks it.** "These are the agent's own recorded steps: read it, checked it
+   against the purchase order, the delivery slip and the tax, and it made sure nothing was paid."
+4. Click **See the result**. "One sentence: it found problems and it needs a person."
+5. Click **Review now**.
+
+### 4:30 to 7:00: review SCP-7731 and ask the supplier (Rita)
+
+1. **Step 1, what the agent found.** "First the situation in one sentence, then only the
+   problems, in plain words. The checks that passed are folded away."
+   - Click **Delivery slip** under Documents: "the slip says 10 pallets arrived".
+   - Point at the **Ordered / Delivered / Billed** table: 12 ordered, 10 delivered, 12 billed.
+   - Click **Show checks that passed** and close it again.
+2. Click **Decide**. "Only what Rita is allowed to do on this invoice right now. She can't approve:
+   that's the approver's job."
+3. Choose **Ask the supplier**, then **Draft query to supplier**.
+   "The amounts are worked out by the system: 2 pallets × AUD 38.50 plus GST = AUD 84.70. The
+   wording can be edited. Nothing is sent until she presses Send."
+4. Press **Send**. "Sent, and recorded with her name and the time. This is the demo, so it went to
+   the simulated outbox, not to a real supplier."
+5. Click **Back to my tasks**.
+
+### 7:00 to 8:30: put HOS-10517 on hold (Rita)
+
+1. On Home, click **Review now**, then **Skip: next invoice** until the title reads **Review
+   HOS-10517 from …** (four skips).
+   "The price is above the purchase order: the problem says so and the table shows both prices."
+2. **Decide → Put on hold → Add a note.** Type, for example, "Asking the supplier to confirm the
+   chair price."
+3. **Confirm: Put on hold.** "Done, the next count, and Next invoice. The note and her name are in
+   the invoice's history."
+
+**Say, if asked why the approver doesn't do this:** holding is a reviewer action in this
+system's roles. The approver decides; the reviewer parks invoices that need more information.
+
+### 8:30 to 10:15: approve BG-2026-0914 (Priya's window)
+
+1. Refresh Priya's Home. "She sees the query Rita sent: **Queries to suppliers, 1**."
+2. Click **Review now**, then **Skip** until the title reads **Review BG-2026-0914 from Bluegum IT
+   Services** (three skips). "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
+3. Click **Decide**. "Priya only gets Approve and Reject: the decisions an approver makes."
+4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
+5. "Done: approved, and a payer can now schedule the payment."
+
+### 10:15 to 11:15: schedule the payment (Sam's window)
+
+1. Refresh Sam's Home. "It was All clear; now there is **1 payment to schedule**."
+2. Click **Open payments**. "The existing Payments screen opens. Simple mode didn't replace the
+   payment rules, it just leads Sam to them."
+3. If there's time, schedule it on that screen (simulated bank).
+
+### 11:15 to 12:00: close
+
+- Click **Full view** in any window: "All the detailed screens are still here for the finance team."
+- **Say:** "Every decision went through the same checks as before: who is allowed, the note, the
+  history. Only what's on the screen changed."
+
+## If something goes wrong
+
+- **"This invoice changed; here's the latest."** Someone else acted on the same invoice. The latest
+  is already on screen: continue from step 1.
+- **A card doesn't update.** Click **Back to my tasks** or refresh the page.
+- **Start again.** As the administrator, press **Load demo month** (deletes everything), then
+  refresh the three windows.
