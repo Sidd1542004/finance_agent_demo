@@ -12,7 +12,8 @@ export function parseRoute(search) {
   // A review needs an invoice; without one, home.
   const screen = asked === 'review' && !id ? 'home' : asked;
   const step = screen === 'home' ? 1 : Math.max(1, Math.min(9, Number.parseInt(q.get('step'), 10) || 1));
-  return { screen, id: screen === 'review' ? id : null, step };
+  // The add wizard keeps the invoice it added (its result step survives a reload).
+  return { screen, id: screen === 'review' || screen === 'add' ? id : null, step };
 }
 
 /** The query string for a route, keeping any other parameters already there. */

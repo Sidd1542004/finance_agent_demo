@@ -138,19 +138,30 @@ const PROBLEM = {
   reader_confidence: null, // how well it was read, not a problem with the invoice
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The 30 days, ending on an invoice received in the last 90, that hold the most invoices (the latest when tied). */
+export function busiestMonth(dates, now = Date.now()) {
+  const recent = dates.map((d) => new Date(d).getTime()).filter((t) => t >= now - 90 * DAY_MS && t <= now);
+  let best = null;
+  for (const end of recent) {
+    const count = recent.filter((t) => t > end - 30 * DAY_MS && t <= end).length;
+    if (!best || count > best.count || (count === best.count && end > best.end)) best = { end, count };
+  }
+  return best ? { from: new Date(best.end - 30 * DAY_MS), to: new Date(best.end) } : null;
+}
+
 /**
- * The 30 days up to the latest invoice received (on a live system: this month so far;
- * on the demo month, the demo's own dates): how many the agent checked, what it
- * caught, and an estimate of the time saved.
+ * The busiest 30 days of the last 90 (by invoices received; on a live system
+ * usually the latest month, on the demo month its own dates, even after a new
+ * invoice is added): how many the agent checked, what it caught, and an
+ * estimate of the time saved.
  */
 async function monthFigures() {
-  const latest = await Invoice.findOne().sort({ createdAt: -1 }).select('createdAt').lean();
-  if (!latest) return { from: null, to: null, checked: 0, problems: [], hoursSavedEstimate: 0, minutesPerInvoice: MINUTES_SAVED_PER_INVOICE };
-  const to = new Date(latest.createdAt);
-  const from = new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const inMonth = await Invoice.find({ createdAt: { $gte: from, $lte: to } })
-    .select('createdAt checks.id checks.status checks.blocking extracted.total extracted.currency')
-    .lean();
+  const all = await Invoice.find().select('createdAt checks.id checks.status checks.blocking extracted.total extracted.currency').lean();
+  const window = busiestMonth(all.map((d) => d.createdAt));
+  if (!window) return { from: null, to: null, checked: 0, problems: [], hoursSavedEstimate: 0, minutesPerInvoice: MINUTES_SAVED_PER_INVOICE };
+  const { from, to } = window;
+  const inMonth = all.filter((d) => new Date(d.createdAt) > from && new Date(d.createdAt) <= to);
   const byType = new Map();
   for (const d of inMonth) {
     const found = new Set(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Home } from './home.js';
+import AddWizard from './AddWizard.jsx';
 import { parseRoute, routeSearch } from './route.js';
 
 // Simple mode: the person's tasks, then one step-by-step screen per job.
@@ -12,6 +13,12 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
   const [tasks, setTasks] = useState(null);
 
   // The address bar holds the screen and the step; Back and Forward move through them.
+  const go = useCallback((next, { replace = false } = {}) => {
+    const search = routeSearch(next, window.location.search);
+    if (replace) window.history.replaceState(null, '', search);
+    else window.history.pushState(null, '', search);
+    setRoute(parseRoute(search));
+  }, []);
   useEffect(() => {
     const onPop = () => setRoute(parseRoute(window.location.search));
     window.addEventListener('popstate', onPop);
@@ -32,10 +39,13 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
     if (route.screen === 'home') loadTasks();
   }, [route.screen, loadTasks]);
 
+  const home = () => go({ screen: 'home' });
+  const review = (id) => onOpenFull({ tab: 'invoices', invoiceId: id });
+
   const openCard = (card) => {
     if (card.open === 'review') {
       const first = tasks?.tasks?.invoices?.ids?.[0];
-      if (first) onOpenFull({ tab: 'invoices', invoiceId: first });
+      if (first) review(first);
       return;
     }
     onOpenFull(card.open);
@@ -44,7 +54,13 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
   return (
     <div className="layout simple">
       <main className="main simple-main">
-        {tasks ? <Home data={tasks} user={user} onOpen={openCard} onAdd={() => onOpenFull({ tab: 'invoices' })} /> : <p className="hint">Loading your tasks…</p>}
+        {route.screen === 'add' ? (
+          <AddWizard route={route} go={go} onError={onError} onExit={home} onReview={review} />
+        ) : tasks ? (
+          <Home data={tasks} user={user} onOpen={openCard} onAdd={() => go({ screen: 'add' })} />
+        ) : (
+          <p className="hint">Loading your tasks…</p>
+        )}
       </main>
     </div>
   );

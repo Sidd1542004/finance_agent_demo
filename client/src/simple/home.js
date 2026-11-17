@@ -56,8 +56,8 @@ function Handled({ month }) {
   return h(
     'section',
     { className: 'simple-handled', 'aria-label': 'Handled by the agent' },
-    h('h2', null, 'Handled by the agent this month'),
-    h('p', { className: 'hint' }, `The 30 days to the latest invoice (${period}).`),
+    h('h2', null, 'Handled by the agent'),
+    h('p', { className: 'hint' }, `The busiest 30 days of the last 90: ${period}.`),
     h(
       'ul',
       { className: 'simple-handled-list' },

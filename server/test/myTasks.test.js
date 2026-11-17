@@ -120,3 +120,21 @@ test('an invoice’s state in plain words (Simple mode): the same state the assi
   assert.match(h.sentence, /^It is in Needs Review\. \d failed checks? need a person's decision: .*price_match/);
   assert.equal((await t.client().get(`/api/invoices/${hos._id}/state`)).status, 401);
 });
+
+test('the figures stay on the busiest 30 days: adding one invoice today does not replace the demo month', async () => {
+  const { busiestMonth } = await import('../src/services/myTasks.js');
+  const now = Date.parse('2026-11-17T00:00:00Z');
+  const demo = ['2026-09-15', '2026-09-19', '2026-09-27', '2026-10-02', '2026-10-03', '2026-10-07'].map((d) => `${d}T00:30:00Z`);
+  const w = busiestMonth([...demo, '2026-11-16T09:00:00Z'], now);
+  assert.equal(w.to.toISOString().slice(0, 10), '2026-10-07', 'the demo month has more invoices than today');
+  assert.equal(busiestMonth(['2026-11-16T09:00:00Z', '2026-11-10T09:00:00Z'], now).to.toISOString().slice(0, 10), '2026-11-16', 'a live month: the latest');
+  assert.equal(busiestMonth(['2026-01-01T00:00:00Z'], now), null, 'nothing in the last 90 days');
+  // Through the app: add one invoice now, the month still counts the demo invoices.
+  const before = (await tasksOf('reviewer')).month;
+  const { renderInvoiceText, findSample } = await import('../src/seed/data.js');
+  const added = await as.reviewer.post('/api/invoices', { text: renderInvoiceText(findSample('no-po')).replace('BG-2026-0951', 'BG-2026-0999') });
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  const after = (await tasksOf('reviewer')).month;
+  assert.equal(after.checked, before.checked);
+  assert.equal(after.to, before.to);
+});

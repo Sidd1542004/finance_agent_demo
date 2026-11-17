@@ -2249,6 +2249,11 @@ button.ask-ref {
   color: var(--navy);
   border-color: var(--gold);
 }
+/* One column: Simple mode has no side panel. */
+.layout.simple {
+  display: block;
+  padding: 16px;
+}
 .simple-main {
   max-width: 760px;
   margin: 0 auto;
@@ -2425,4 +2430,72 @@ button.ask-ref {
   .wizard-current .wizard-step-title {
     display: inline;
   }
+}
+.simple-file {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.simple-file input[type='file'] {
+  min-height: 44px;
+}
+.simple-samples {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.simple-sample {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg);
+  font: inherit;
+  cursor: pointer;
+}
+.simple-sample:hover:not(:disabled) {
+  border-color: var(--blue);
+}
+.simple-stages {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 6px;
+}
+.simple-stage {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  color: var(--muted);
+}
+.simple-stage-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--line);
+  font-weight: 700;
+}
+.simple-stage-done {
+  color: var(--ink);
+}
+.simple-stage-done .simple-stage-mark {
+  background: var(--ok);
+  color: #fff;
+}
+.simple-stage-error .simple-stage-mark {
+  background: var(--err);
+  color: #fff;
+}
+.simple-result-sentence {
+  font-size: 18px;
 }
