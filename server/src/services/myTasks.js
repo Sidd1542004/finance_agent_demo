@@ -1,0 +1,176 @@
+// "What needs you today" (GET /api/my-tasks): the signed-in person's work,
+// for their roles only, built from the existing records and rules. Nothing
+// here decides anything: what a person may do comes from the lifecycle's own
+// allowedActions (agent/finance/lifecycle.js) and segregation of duties
+// (approvedBySamePerson), the cash figures from payablesSummary (due.js).
+//
+//   tasks     per task type the person can act on: { count, ids } (ids ordered, most urgent first)
+//     invoices          awaiting a decision, with an action this person may take now
+//     payments          approved, no payment yet, and this person may schedule it
+//                       (not one they approved themselves when duties are segregated)
+//     supplierEmails    supplier emails waiting for a person (reviewer)
+//     supplierQueries   our open queries to suppliers about a variance (reviewer, approver, admin)
+//     bankChanges       bank-detail changes waiting for approval, not proposed by this person (approver, admin)
+//     bankLines         bank statement lines waiting for a decision (payer)
+//   briefing  overdue amount and the cash needed in the next 7 days, in words (code-built)
+//   month     invoices the agent checked in the latest month with invoices, problems
+//             caught by type with their invoices' value, and an ESTIMATE of the hours saved
+//             (6 minutes per invoice, labelled as an estimate)
+
+import { ROLES, Invoice, Payment, VendorQuery, BankStatement, BeneficiaryChange, SupplierDispute } from '../models/index.js';
+import { allowedActions, approvedBySamePerson, AWAITING_DECISION } from '../agent/finance/lifecycle.js';
+import { receivedOnly } from '../agent/finance/rules.js';
+import { monthOf } from '../agent/finance/reportFigures.js';
+import { effectiveRoles } from '../auth/roles.js';
+import { config } from '../config.js';
+import { getPayables } from './invoices.js';
+import { requireActor } from './actor.js';
+
+export const MINUTES_SAVED_PER_INVOICE = 6;
+const OPEN_LINE = ['suggested', 'exception', 'unmatched'];
+const DECISIONS = ['approve', 'approve_received', 'reject', 'hold', 'request_correction', 'edit_fields', 'link_po', 'rerun', 'clear_duplicate'];
+const URGENCY = { needs_review: 0, on_hold: 1, under_review: 2, failed: 3 };
+
+const money = (n) => `AUD ${Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const task = (ids) => ({ count: ids.length, ids: ids.map(String) });
+const dueOf = (i) => i.due?.date || i.extracted?.dueDate || '9999-12-31';
+
+/** The person's tasks, briefing and the month's figures. Any signed-in role; each task only for the roles that act on it. */
+export async function getMyTasks(actor) {
+  requireActor(actor, ...ROLES);
+  const roles = effectiveRoles(actor.roles);
+  const has = (...r) => r.some((x) => roles.includes(x));
+  const policy = config.policy;
+  const tasks = {};
+
+  // Invoices awaiting a decision where this person has an action they may take now.
+  const waiting = await Invoice.find({ status: { $in: AWAITING_DECISION } }).lean();
+  const payments = await Payment.find({ invoiceId: { $in: waiting.map((i) => i._id) } }).lean();
+  const mine = waiting.filter((inv) => {
+    const payment = payments.find((p) => String(p.invoiceId) === String(inv._id)) || null;
+    const ctx = { payment, receivedOnly: receivedOnly(inv, policy.gstRatePct), policy, actor };
+    return allowedActions(inv, ctx).some((a) => DECISIONS.includes(a.id) && a.enabled && a.permitted);
+  });
+  mine.sort((a, b) => (URGENCY[a.status] ?? 9) - (URGENCY[b.status] ?? 9) || dueOf(a).localeCompare(dueOf(b)));
+  tasks.invoices = task(mine.map((i) => i._id));
+
+  if (has('payer')) {
+    // Approved and not yet scheduled. With segregation of duties, not one this person approved.
+    const approved = await Invoice.find({ status: 'approved' }).select('status approval due extracted.dueDate').lean();
+    const scheduled = new Set(
+      (
+        await Payment.find({ invoiceId: { $in: approved.map((i) => i._id) } })
+          .select('invoiceId')
+          .lean()
+      ).map((p) => String(p.invoiceId)),
+    );
+    const ready = approved.filter((i) => !scheduled.has(String(i._id)) && !(policy.segregateDuties && approvedBySamePerson(i.approval, String(actor.id), actor.name)));
+    ready.sort((a, b) => dueOf(a).localeCompare(dueOf(b)));
+    tasks.payments = task(ready.map((i) => i._id));
+    // Bank statement lines waiting for a decision.
+    const statements = await BankStatement.find({ 'lines.status': { $in: OPEN_LINE } })
+      .select('lines.status lines.n')
+      .sort({ createdAt: -1 })
+      .lean();
+    const lines = statements.flatMap((s) => s.lines.filter((l) => OPEN_LINE.includes(l.status)).map((l) => `${s._id}:${l.n}`));
+    tasks.bankLines = { count: lines.length, ids: lines, statementIds: [...new Set(statements.map((s) => String(s._id)))] };
+  }
+  if (has('reviewer')) {
+    const emails = await VendorQuery.find({ status: 'needs_person' }).select('_id').sort({ createdAt: 1 }).lean();
+    tasks.supplierEmails = task(emails.map((q) => q._id));
+  }
+  if (has('reviewer', 'approver', 'admin')) {
+    const open = await SupplierDispute.find({ status: { $in: ['draft', 'sent'] } })
+      .select('_id invoiceId status')
+      .sort({ createdAt: 1 })
+      .lean();
+    tasks.supplierQueries = { ...task(open.map((d) => d._id)), invoiceIds: open.map((d) => String(d.invoiceId)), drafts: open.filter((d) => d.status === 'draft').length };
+  }
+  if (has('approver', 'admin')) {
+    // Not the person's own proposals: someone else must approve a bank-detail change.
+    const changes = await BeneficiaryChange.find({ status: 'pending', proposedById: { $ne: String(actor.id) } })
+      .select('_id vendorAbn')
+      .sort({ createdAt: 1 })
+      .lean();
+    tasks.bankChanges = task(changes.map((c) => c._id));
+  }
+
+  return { tasks, briefing: await briefing(), month: await monthFigures(), generatedAt: new Date().toISOString() };
+}
+
+/** Overdue and the cash needed in the next 7 days, in one or two sentences. */
+async function briefing() {
+  const p = await getPayables();
+  const overdueAmount = Math.round(p.overdue.reduce((s, r) => s + (r.currency === 'AUD' && Number.isFinite(r.amount) ? r.amount : 0), 0) * 100) / 100;
+  const parts = [];
+  parts.push(p.overdue.length ? `${money(overdueAmount)} is overdue across ${plural(p.overdue.length, 'invoice')}.` : 'Nothing is overdue.');
+  // payablesSummary's 7-day figures include what is already overdue: say so, never add them to the overdue amount.
+  parts.push(
+    p.cash.approvedDue7 > 0
+      ? `Cash needed in the next 7 days for approved invoices, overdue ones included: ${money(p.cash.approvedDue7)}.`
+      : 'No approved invoice needs paying in the next 7 days.',
+  );
+  if (p.cash.awaitingDecisionDue7 > 0) parts.push(`A further ${money(p.cash.awaitingDecisionDue7)} due by then is still waiting for a decision.`);
+  return {
+    text: parts.join(' '),
+    overdueCount: p.overdue.length,
+    overdueAmount,
+    cashNext7: p.cash.approvedDue7,
+    awaitingDecisionDue7: p.cash.awaitingDecisionDue7,
+    today: p.today,
+  };
+}
+
+// Plain words for the problems the agent catches (by check id; delivery_slip: a
+// quantity check that could not be confirmed because no delivery slip is recorded).
+const PROBLEM = {
+  quantity_match: 'Billed for more than was delivered',
+  delivery_slip: 'No delivery slip yet',
+  price_match: 'Price above the purchase order',
+  tax_charged: 'GST charged wrongly',
+  duplicate: 'Possible duplicate',
+  po_found: 'No matching purchase order',
+  supplier_known: 'Unknown supplier',
+  supplier_tax_id: 'Supplier ABN problem',
+  arithmetic: "Amounts don't add up",
+  match_score: null, // a low score follows from the problems above
+  reader_confidence: null, // how well it was read, not a problem with the invoice
+};
+
+/**
+ * The 30 days up to the latest invoice received (on a live system: this month so far;
+ * on the demo month, the demo's own dates): how many the agent checked, what it
+ * caught, and an estimate of the time saved.
+ */
+async function monthFigures() {
+  const latest = await Invoice.findOne().sort({ createdAt: -1 }).select('createdAt').lean();
+  if (!latest) return { from: null, to: null, checked: 0, problems: [], hoursSavedEstimate: 0, minutesPerInvoice: MINUTES_SAVED_PER_INVOICE };
+  const to = new Date(latest.createdAt);
+  const from = new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const inMonth = await Invoice.find({ createdAt: { $gte: from, $lte: to } })
+    .select('createdAt checks.id checks.status checks.blocking extracted.total extracted.currency')
+    .lean();
+  const byType = new Map();
+  for (const d of inMonth) {
+    const found = new Set(
+      (d.checks || []).filter((c) => c.status === 'fail' || (c.status === 'unverified' && c.blocking)).map((c) => (c.status === 'unverified' ? 'delivery_slip' : c.id)),
+    );
+    for (const id of found) {
+      if (PROBLEM[id] === null) continue;
+      const row = byType.get(id) || { id, label: PROBLEM[id] || id.replace(/_/g, ' '), invoices: 0, value: 0 };
+      row.invoices += 1;
+      if ((d.extracted?.currency || 'AUD') === 'AUD' && Number.isFinite(d.extracted?.total)) row.value = Math.round((row.value + d.extracted.total) * 100) / 100;
+      byType.set(id, row);
+    }
+  }
+  return {
+    from: from.toISOString().slice(0, 10),
+    to: to.toISOString().slice(0, 10),
+    month: monthOf(to),
+    checked: inMonth.length,
+    problems: [...byType.values()].sort((a, b) => b.invoices - a.invoices || b.value - a.value),
+    hoursSavedEstimate: Math.round((inMonth.length * MINUTES_SAVED_PER_INVOICE) / 6) / 10,
+    minutesPerInvoice: MINUTES_SAVED_PER_INVOICE,
+  };
+}

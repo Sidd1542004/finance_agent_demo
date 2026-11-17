@@ -12,6 +12,8 @@ import AdminView from './views/Admin.jsx';
 import SettingsView from './views/Settings.jsx';
 import AskView from './views/Ask.jsx';
 import Login from './views/Login.jsx';
+import SimpleApp from './simple/SimpleApp.jsx';
+import { viewInAddress, rememberedView, rememberView } from './simple/route.js';
 
 // The Finance Operations Agent's workflows. `admin`: shown to administrators only.
 const TABS = [
@@ -117,6 +119,34 @@ export default function App() {
 
   const user = session?.user || null;
 
+  // Simple mode (step-by-step screens) or Full view (every screen, as before).
+  // Simple is the default after sign-in; each person's choice is remembered.
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    if (!userId) {
+      setView(null);
+      return;
+    }
+    setView(viewInAddress(window.location.search) || rememberedView(userId) || 'simple');
+  }, [userId]);
+  const chooseView = useCallback(
+    (next) => {
+      setView(next);
+      if (userId) rememberView(userId, next);
+      if (next === 'full') window.history.replaceState(null, '', window.location.pathname);
+    },
+    [userId],
+  );
+  // A task in Simple mode that has no wizard opens its existing screen in Full view.
+  const openFull = useCallback(
+    ({ tab: target, invoiceId = null }) => {
+      chooseView('full');
+      setOpenInvoiceId(invoiceId);
+      setTab(target || 'invoices');
+    },
+    [chooseView],
+  );
+
   const loadDemo = () => {
     setNotice(null);
     if (!window.confirm('Delete everything and load the demo month? This runs the eight sample invoices through the agent.')) return;
@@ -186,6 +216,16 @@ export default function App() {
                 </button>
               </>
             )}
+            {user && !noRole && view && (
+              <span className="view-switch" role="group" aria-label="View">
+                <button className="btn btn-on-navy" aria-pressed={view === 'simple'} onClick={() => chooseView('simple')}>
+                  Simple
+                </button>
+                <button className="btn btn-on-navy" aria-pressed={view === 'full'} onClick={() => chooseView('full')}>
+                  Full view
+                </button>
+              </span>
+            )}
             {user && (
               <span className="whoami">
                 <span className="whoami-name">{user.name}</span>
@@ -197,7 +237,7 @@ export default function App() {
             )}
           </div>
         </div>
-        {user && tabs.length > 0 && (
+        {user && tabs.length > 0 && view === 'full' && (
           <nav className="mainnav" aria-label="Workflows">
             {tabs.map(([id, label]) => (
               <button
@@ -242,7 +282,9 @@ export default function App() {
             setSession({ user: u, setupRequired: false, setupEnabled: false });
           }}
         />
-      ) : health && user ? (
+      ) : health && user && view === 'simple' && !noRole ? (
+        <SimpleApp key={`simple-${version}`} user={user} health={health} onError={setError} onOpenFull={openFull} />
+      ) : health && user && view ? (
         <View
           key={`${tab}-${version}-${tab === 'invoices' ? openInvoiceId || '' : ''}`}
           health={health}

@@ -76,6 +76,9 @@ export const api = {
   status: () => request('/status'),
   // Signed in, any role: invoices read by the rules reader because the AI reader failed.
   invoiceSummary: () => request('/invoices/summary'),
+  // Simple mode: the signed-in person's tasks, briefing and month; one invoice's state in plain words.
+  myTasks: () => request('/my-tasks'),
+  invoiceState: (id) => request(`/invoices/${id}/state`),
 
   // The assistant (any role): a question, or a choice from its options. Read-only.
   ask: (body) => request('/orchestrator/ask', json(body)),

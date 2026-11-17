@@ -36,6 +36,8 @@ import { createSettingsRouter } from './settings.js';
 import { registerSupplierRoutes } from './suppliers.js';
 import { registerPaymentRoutes, registerAdminPaymentRoutes } from './payments.js';
 import { createCronRouter } from './cron.js';
+import { getMyTasks } from '../services/myTasks.js';
+import { invoiceState } from '../services/invoiceState.js';
 
 const MAX_TEXT = 200_000;
 // Vercel refuses request bodies over 4.5 MB before they reach the app, so uploads stop at 4 MB.
@@ -137,6 +139,16 @@ api.get(
   }),
 );
 
+// Simple mode's home, "What needs you today" (services/myTasks.js): the signed-in
+// person's tasks for their roles only, a briefing and the month's figures. Any role.
+api.get(
+  '/my-tasks',
+  wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await getMyTasks(actorOf(req)));
+  }),
+);
+
 // For the dashboard header: invoices read by the rules reader because the AI reader
 // failed, still waiting for a person (null without an AI reader). Any role.
 api.get(
@@ -151,6 +163,15 @@ api.get(
   '/invoices/:id',
   wrap(async (req, res) => {
     res.json(await getInvoiceDetail(requireId(req), actorOf(req)));
+  }),
+);
+
+// Simple mode: the invoice's state in plain words (services/invoiceState.js). Any role.
+api.get(
+  '/invoices/:id/state',
+  wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await invoiceState(requireId(req), actorOf(req)));
   }),
 );
 
