@@ -735,7 +735,7 @@ function Detail({ data, fresh, busy, onAct, user, onReload, onError }) {
 // here (fetched first with the same sign-in, so a missing one gives a clear
 // message instead of an error page in the frame); on a phone, in a new tab.
 // The query to the supplier about a variance (disputePanel.js). It never changes the invoice.
-function Disputes({ invoiceId, user, onError }) {
+export function Disputes({ invoiceId, user, onError }) {
   const [data, setData] = useState(null);
   const [busy, run] = useBusy(onError);
   const load = useCallback(() => api.disputes(invoiceId).then(setData), [invoiceId]);
@@ -762,7 +762,7 @@ function Disputes({ invoiceId, user, onError }) {
   );
 }
 
-function Documents({ invoiceId, documents }) {
+export function Documents({ invoiceId, documents }) {
   const [view, setView] = useState({ kind: null, url: null, loading: null, error: null });
 
   // Free the in-memory copy when it is replaced or the invoice is closed.

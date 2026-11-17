@@ -2499,3 +2499,80 @@ button.ask-ref {
 .simple-result-sentence {
   font-size: 18px;
 }
+.review-sentence {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.review-problems {
+  margin: 12px 0;
+  padding: 8px 12px 8px 30px;
+  border-left: 4px solid var(--err);
+  background: var(--err-wash);
+  border-radius: var(--r);
+}
+.review-problems li {
+  margin: 4px 0;
+}
+.review-ok {
+  padding: 8px 12px;
+  border-left: 4px solid var(--ok);
+  background: var(--ok-wash);
+}
+.review-table {
+  overflow-x: auto;
+  margin: 12px 0;
+}
+.review-differs td {
+  background: var(--gold-wash);
+  font-weight: 600;
+}
+.review-toggle,
+.review-full {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--blue);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+  min-height: 44px;
+}
+.review-passed {
+  color: var(--muted);
+}
+.review-options {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.review-option {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 44px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg);
+  cursor: pointer;
+}
+.review-option input {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+}
+.review-option span {
+  display: grid;
+  gap: 2px;
+}
+.review-option-on {
+  border-color: var(--navy);
+  box-shadow: 0 0 0 1px var(--navy);
+}
+.review-note textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 8px;
+}

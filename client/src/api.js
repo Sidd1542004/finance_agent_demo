@@ -29,7 +29,11 @@ async function request(path, options = {}) {
     /* not JSON: handled below */
   }
   if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(SIGNED_OUT));
-  if (!res.ok) throw new Error(data?.error || (res.status >= 500 ? UNREACHABLE : `The request failed (${res.status}).`));
+  if (!res.ok) {
+    const err = new Error(data?.error || (res.status >= 500 ? UNREACHABLE : `The request failed (${res.status}).`));
+    err.status = res.status; // e.g. 409: the record changed since it was shown
+    throw err;
+  }
   return data;
 }
 

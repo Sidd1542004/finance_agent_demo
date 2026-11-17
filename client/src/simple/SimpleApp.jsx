@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Home } from './home.js';
 import AddWizard from './AddWizard.jsx';
+import ReviewWizard from './ReviewWizard.jsx';
 import { parseRoute, routeSearch } from './route.js';
 
 // Simple mode: the person's tasks, then one step-by-step screen per job.
@@ -35,12 +36,15 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
         .catch((err) => onError(err.message)),
     [onError],
   );
+  // Back home: always a fresh list (never the one from before a decision).
   useEffect(() => {
-    if (route.screen === 'home') loadTasks();
+    if (route.screen !== 'home') return;
+    setTasks(null);
+    loadTasks();
   }, [route.screen, loadTasks]);
 
   const home = () => go({ screen: 'home' });
-  const review = (id) => onOpenFull({ tab: 'invoices', invoiceId: id });
+  const review = (id) => go({ screen: 'review', id, step: 1 });
 
   const openCard = (card) => {
     if (card.open === 'review') {
@@ -54,7 +58,9 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
   return (
     <div className="layout simple">
       <main className="main simple-main">
-        {route.screen === 'add' ? (
+        {route.screen === 'review' ? (
+          <ReviewWizard key={route.id} route={route} go={go} user={user} onError={onError} onExit={home} onOpenFull={onOpenFull} />
+        ) : route.screen === 'add' ? (
           <AddWizard route={route} go={go} onError={onError} onExit={home} onReview={review} />
         ) : tasks ? (
           <Home data={tasks} user={user} onOpen={openCard} onAdd={() => go({ screen: 'add' })} />
