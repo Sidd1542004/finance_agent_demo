@@ -74,6 +74,10 @@ export const config = {
     budgetSeconds: Math.min(Math.max(5, num(process.env.ORCHESTRATOR_BUDGET_SECONDS, 30)), 120),
     // The most one tool call (a database read) may take before the answer goes on without it.
     stepSeconds: Math.min(Math.max(1, num(process.env.ORCHESTRATOR_STEP_SECONDS, 5)), 60),
+    // Agent runs (orchestrator/runs.js): how long one request drives a run before it stops
+    // between two steps (at least one step), and how long its hold on the run lasts.
+    runSeconds: Math.min(Math.max(0, num(process.env.ORCHESTRATOR_RUN_SECONDS, 20)), 120),
+    leaseSeconds: Math.min(Math.max(5, num(process.env.ORCHESTRATOR_LEASE_SECONDS, 90)), 600),
     classifyReasoningEffort: ['low', 'medium', 'high'].includes(process.env.GROQ_CLASSIFY_REASONING_EFFORT) ? process.env.GROQ_CLASSIFY_REASONING_EFFORT : null,
   },
 

@@ -338,6 +338,42 @@ export const OrchestratorThread = model(
   ).index({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
 );
 
+// The assistant's agent runs ("the agent proposes, people approve"; orchestrator/runs.js).
+// The graph's own state is in the checkpoint collections (orchestrator/checkpointer.js);
+// this is the app's view of a run: who started it, where it stands, what it did and used.
+export const ORCHESTRATOR_RUN_STATUSES = ['running', 'waiting_for_person', 'completed', 'failed', 'cancelled'];
+export const OrchestratorRun = model(
+  'OrchestratorRun',
+  new Schema(
+    {
+      _id: { type: String, required: true },
+      goal: { type: String, required: true, maxlength: 40 },
+      startedBy: {
+        type: new Schema({ id: { type: String, required: true }, name: { type: String, required: true }, roles: { type: [String], default: [] } }, { _id: false }),
+        required: true,
+      },
+      status: { type: String, enum: ORCHESTRATOR_RUN_STATUSES, required: true, index: true },
+      // Has the graph been given its input (its first checkpoint made)?
+      graphStarted: { type: Boolean, default: false },
+      // The proposal waiting for a person, and every proposal made, with what became of it.
+      pending: { type: Mixed, default: null },
+      proposals: { type: [Mixed], default: [] },
+      // { node, summary, ms } per step; { tool, ok, status?, ms } per tool call.
+      steps: { type: [Mixed], default: [] },
+      toolCalls: { type: [Mixed], default: [] },
+      llm: { type: Mixed, default: () => ({ calls: 0, promptTokens: 0, completionTokens: 0, ms: 0 }) },
+      limits: { type: Mixed, default: () => ({}) },
+      result: { type: Mixed, default: null },
+      error: { type: String, default: null },
+      // One request drives a run at a time (runs.js).
+      leaseOwner: { type: String, default: null },
+      leaseUntil: { type: Date, default: null },
+      finishedAt: { type: Date, default: null },
+    },
+    { timestamps: true, minimize: false },
+  ).index({ 'startedBy.id': 1, createdAt: -1 }),
+);
+
 // One record per agent run: the audit trail of the six stages.
 export const AgentRun = model(
   'AgentRun',
