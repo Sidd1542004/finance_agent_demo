@@ -64,6 +64,7 @@ export function registerIngestionPublicRoutes(api) {
 
 export function registerIngestionRoutes(api, { work }) {
   const admin = requireRole('admin');
+  const reviewer = requireRole('reviewer');
 
   api.get(
     '/ingestion',
@@ -71,6 +72,16 @@ export function registerIngestionRoutes(api, { work }) {
     wrap(async (req, res) => {
       res.set('Cache-Control', 'no-store');
       res.json(await ingestion().status());
+    }),
+  );
+
+  // The mailboxes a reviewer can sync: provider, label, state and address only.
+  api.get(
+    '/ingestion/mailboxes',
+    reviewer,
+    wrap(async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res.json(await ingestion().mailboxes(req.user));
     }),
   );
 
@@ -110,9 +121,11 @@ export function registerIngestionRoutes(api, { work }) {
   );
 
   // "Sync inbox now": one sync at a time per mailbox; rate limited like other agent work.
+  // Reviewers may run it too (Simple mode's "Check the mailbox now"); everything else here
+  // (connecting, disconnecting, polling, retries, the status) stays with administrators.
   api.post(
     '/ingestion/:provider/sync',
-    admin,
+    reviewer,
     work,
     wrap(async (req, res) => {
       res.json(await ingestion().sync(providerParam(req), { trigger: 'manual', user: req.user }));

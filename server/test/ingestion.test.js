@@ -293,19 +293,26 @@ test('refresh tokens are encrypted; a different key or tampering is detected', (
 
 // ---------- authorisation ----------
 
-test('only administrators see or change ingestion; signed out is 401; changes need the CSRF header', async () => {
+test('only administrators see or change ingestion (reviewers may only sync); signed out is 401; changes need the CSRF header', async () => {
   const anon = t.client();
   assert.equal((await anon.get('/api/ingestion')).status, 401);
   assert.equal((await anon.post('/api/ingestion/gmail/sync')).status, 401);
+  assert.equal((await anon.get('/api/ingestion/mailboxes')).status, 401);
   for (const [who, c] of Object.entries({ reviewer, approver, payer })) {
     assert.equal((await c.get('/api/ingestion')).status, 403, who);
     assert.equal((await c.get('/api/ingestion/items')).status, 403, who);
     assert.equal((await c.post('/api/ingestion/gmail/connect')).status, 403, who);
     assert.equal((await c.post('/api/ingestion/gmail/disconnect')).status, 403, who);
     assert.equal((await c.put('/api/ingestion/gmail/enabled', { enabled: true })).status, 403, who);
-    assert.equal((await c.post('/api/ingestion/gmail/sync')).status, 403, who);
     assert.equal((await c.post('/api/ingestion/items/0123456789abcdef01234567/retry')).status, 403, who);
   }
+  // The sync and the list of mailboxes: reviewers yes (see "a reviewer may sync"), approvers and payers no.
+  for (const [who, c] of Object.entries({ approver, payer })) {
+    assert.equal((await c.post('/api/ingestion/gmail/sync')).status, 403, who);
+    assert.equal((await c.get('/api/ingestion/mailboxes')).status, 403, who);
+  }
+  assert.notEqual((await reviewer.post('/api/ingestion/gmail/sync')).status, 403);
+  assert.equal((await reviewer.post('/api/ingestion/gmail/sync', {}, { csrf: false })).status, 403, 'the CSRF header still applies');
   const noCsrf = await admin.post('/api/ingestion/gmail/connect', {}, { csrf: false });
   assert.equal(noCsrf.status, 403);
   assert.equal(noCsrf.data.error, CSRF_REFUSED);
@@ -558,6 +565,34 @@ test('a failed AI read is retried later and then imported, without a second invo
   assert.equal(inv.source.scan.model, 'fake-vision');
   assert.notEqual(inv.status, 'approved');
   assert.equal((await ingestionAudit('invoice_created')).filter((e) => e.subjectId === String(item._id)).length, 1);
+});
+
+// ---------- a reviewer syncs ----------
+
+test('a reviewer may sync the mailbox (Sync inbox now), with the same audit entries, and see which mailboxes exist', async () => {
+  google.add({ id: 'm-rev-1', parts: [pdf('1', 'reviewer-sync.pdf', Buffer.concat([NO_PO, Buffer.from('\n%% rev-1\n')]))] });
+  const res = await reviewer.post('/api/ingestion/gmail/sync');
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.imported, 1, JSON.stringify(res.data));
+  assert.deepEqual(
+    res.data.items.map((i) => [i.filename, i.status]),
+    [['reviewer-sync.pdf', 'imported']],
+  );
+  const last = async (action) => (await ingestionAudit(action)).sort((a, b) => new Date(a.at) - new Date(b.at)).at(-1);
+  const requested = await last('sync_requested');
+  assert.deepEqual([requested.actor, requested.actorId, requested.detail], ['Rita Reviewer', String(reviewer.user.id), 'Sync inbox now.']);
+  const completed = await last('sync_completed');
+  assert.equal(completed.actor, 'Rita Reviewer');
+  assert.match(completed.detail, /^Manual sync: 1 new email\(s\), 1 imported/);
+
+  const boxes = await reviewer.get('/api/ingestion/mailboxes');
+  assert.equal(boxes.status, 200);
+  const gmail = boxes.data.providers.find((p) => p.provider === 'gmail');
+  assert.deepEqual(Object.keys(gmail).sort(), ['account', 'label', 'provider', 'state'], 'nothing about tokens, settings or errors');
+  assert.deepEqual([gmail.label, gmail.state, gmail.account], ['Gmail', 'connected', 'ap@meridian.example']);
+  // An administrator still may, as before.
+  assert.equal((await admin.post('/api/ingestion/gmail/sync')).status, 200);
+  assert.equal((await admin.get('/api/ingestion/mailboxes')).status, 200);
 });
 
 // ---------- an import cut off after the invoice was created (18 Nov) ----------

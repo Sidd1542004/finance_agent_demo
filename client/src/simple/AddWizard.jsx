@@ -57,7 +57,7 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
   useEffect(() => {
     if (!mayCheck) return;
     api
-      .ingestion()
+      .mailboxes()
       .then((s) => setMailboxes(mailboxesToCheck(s)))
       .catch(() => setMailboxes([]));
   }, [mayCheck]);
@@ -177,9 +177,7 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
                 <p className="hint">Looking for the mailbox…</p>
               ) : mailboxes.length ? (
                 <>
-                  <p className="hint">
-                    Imports the invoices that arrived by email in {mailboxes.map((m) => m.account || m.label).join(' and ')}, the same as Sync inbox now on the Admin screen.
-                  </p>
+                  <p className="hint">Imports the invoices that arrived by email in {mailboxes.map((m) => m.account || m.label).join(' and ')}, the same as Sync inbox now.</p>
                   <button className="btn btn-outline wizard-btn simple-mailbox-btn" disabled={working} onClick={checkMailbox}>
                     Check the mailbox now
                   </button>

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import mongoose from 'mongoose';
+import { isolateEnv } from './isolate.js';
 
 function mongodOnPath() {
   const names = process.platform === 'win32' ? ['mongod.exe'] : ['mongod'];
@@ -119,38 +120,7 @@ export function client(base) {
   };
 }
 
-/** Environment for a test that imports the app. Call before importing it. */
+/** Environment for a test that imports the app: every setting fixed (isolate.js), then this test's database and its own. Call before importing it. */
 export function testEnv(uri, extra = {}) {
-  Object.assign(process.env, {
-    MONGODB_URI: uri,
-    GROQ_API_KEY: '',
-    ACCESS_PASSWORD: '',
-    DEMO_MODE: 'true',
-    RATE_LIMIT_MAX: '0',
-    LOGIN_RATE_LIMIT_MAX: '0',
-    CRON_SECRET: 'test-cron-secret-0123456789-abcdefgh',
-    TIME_ZONE: 'Australia/Sydney',
-    REVIEWERS: '',
-    APPROVERS: '',
-    PAYERS: '',
-    SEGREGATE_DUTIES: 'false',
-    APP_ENV: 'development',
-    RESEND_API_KEY: '',
-    SMTP_HOST: '',
-    ALERT_EMAILS: '',
-    ADMIN_SETUP_TOKEN: '',
-    // The assistant: generous limits, so tests check answers, not how fast this machine is; the
-    // tests of timeouts set their own. No reasoning effort unless a test asks for it.
-    ORCHESTRATOR_BUDGET_SECONDS: '120',
-    ORCHESTRATOR_STEP_SECONDS: '60',
-    GROQ_CLASSIFY_REASONING_EFFORT: '',
-    // Empty: the defaults in config.js, whatever a local server/.env says
-    // (dotenv never replaces a variable that is already set, even to '').
-    MATCH_THRESHOLD: '',
-    MIN_CONFIDENCE: '',
-    MIN_EMAIL_CONFIDENCE: '',
-    PRICE_TOLERANCE_PCT: '',
-    MISSING_ABN_POLICY: '',
-    ...extra,
-  });
+  isolateEnv({ MONGODB_URI: uri, ...extra });
 }

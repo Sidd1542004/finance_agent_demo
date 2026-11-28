@@ -14,9 +14,9 @@ const SCP = {
   checks: [{ id: 'quantity_match', status: 'fail' }],
 };
 
-test('only administrators get the option (the server checks it again), on connected, paused or failing mailboxes', () => {
-  assert.equal(canCheckMailbox({ roles: ['admin'] }), true);
-  for (const roles of [['reviewer'], ['approver'], ['payer'], []]) assert.equal(canCheckMailbox({ roles }), false, roles.join());
+test('reviewers and administrators get the option (the server checks it again), on connected, paused or failing mailboxes', () => {
+  for (const roles of [['reviewer'], ['admin'], ['reviewer', 'approver']]) assert.equal(canCheckMailbox({ roles }), true, roles.join());
+  for (const roles of [['approver'], ['payer'], ['approver', 'payer'], []]) assert.equal(canCheckMailbox({ roles }), false, roles.join());
   const status = {
     providers: [
       { provider: 'gmail', label: 'Gmail', state: 'connected' },

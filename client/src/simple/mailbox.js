@@ -1,15 +1,15 @@
 // "Check the mailbox now" in Simple mode's Add an invoice (AddWizard.jsx). It runs
-// the existing "Sync inbox now" (POST /api/ingestion/:provider/sync: administrators
-// only, with the same checks and limits on the server) for each connected mailbox,
-// then says what became of each email attachment, in plain words.
+// the existing "Sync inbox now" (POST /api/ingestion/:provider/sync: reviewers and
+// administrators, with the same checks and limits on the server) for each connected
+// mailbox, then says what became of each email attachment, in plain words.
 
 import { hasRole } from '../format.js';
 import { resultSentence } from './addInvoice.js';
 
-/** Only administrators may sync a mailbox (the server checks it again). */
-export const canCheckMailbox = (user) => hasRole(user, 'admin');
+/** Reviewers (and administrators) may sync a mailbox; the server checks it again. Connecting one stays with administrators. */
+export const canCheckMailbox = (user) => hasRole(user, 'reviewer');
 
-/** The mailboxes a sync can run on (GET /api/ingestion): connected, paused or needing attention; not unset or disconnected. */
+/** The mailboxes a sync can run on (GET /api/ingestion/mailboxes): connected, paused or needing attention; not unset or disconnected. */
 export const mailboxesToCheck = (status) => (status?.providers || []).filter((p) => ['connected', 'disabled', 'error'].includes(p.state));
 
 /**

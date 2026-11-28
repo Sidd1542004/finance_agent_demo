@@ -118,9 +118,9 @@ system's roles. The approver decides; the reviewer parks invoices that need more
     agent read it**, then **Confirm**.
   - **Full view:** open the invoice and press **Process again**.
 
-## Optional: an invoice by email (administrator, about 1 minute)
+## Optional: an invoice by email (Rita, about 1 minute)
 
-With a mailbox connected (Full view, Admin), an administrator's **Add an invoice** has a third
-option: **Check the mailbox now**. It is the same as **Sync inbox now** on the Admin screen: the
+With a mailbox connected (an administrator does that in Full view, Admin), the reviewer's **Add an
+invoice** has a third option: **Check the mailbox now**. It is the same as **Sync inbox now**: the
 agent's steps for each new invoice, then one sentence per email attachment, with **Review … now**.
 If nothing new arrived, it says **No new invoices**. Send the email a minute before you show this.

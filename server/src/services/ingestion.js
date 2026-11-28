@@ -161,6 +161,20 @@ export function createIngestion({
     };
   }
 
+  /**
+   * For whoever may sync (reviewers, administrators): each mailbox that is set up,
+   * its state and address. Nothing about tokens, settings, errors or counts.
+   */
+  async function mailboxes(user) {
+    requireActor(user, 'reviewer');
+    const out = [];
+    for (const name of Object.keys(providers)) {
+      const doc = await IngestionSource.findById(name).select('status enabled account').lean();
+      out.push({ provider: name, label: providers[name].label, state: stateOf(name, doc), account: doc?.account || null });
+    }
+    return { providers: out };
+  }
+
   // ----- connecting -----
 
   async function startConnect(name, user) {
@@ -610,7 +624,8 @@ export function createIngestion({
   const sync = (name, opts) => withDeadline(Date.now() + requestBudgetMs, () => syncNow(name, opts));
 
   async function syncNow(name, { trigger = 'manual', user = null } = {}) {
-    if (trigger !== 'cron') requireActor(user, 'admin');
+    // Sync inbox now: reviewers too (they add invoices); connecting, settings and retries stay with administrators.
+    if (trigger !== 'cron') requireActor(user, 'reviewer');
     providerFor(name);
     const doc = await IngestionSource.findById(name).lean();
     const result = {
@@ -803,7 +818,7 @@ export function createIngestion({
     return { item: view };
   }
 
-  return { status, startConnect, completeConnect, disconnect, setEnabled, sync, cronTick, listItems, retry, configProblem, providers, redirectBase: cfg.redirectBase };
+  return { status, mailboxes, startConnect, completeConnect, disconnect, setEnabled, sync, cronTick, listItems, retry, configProblem, providers, redirectBase: cfg.redirectBase };
 }
 
 // The app's instance. Tests replace it with configureIngestion({ fetchImpl, vision, cfg, ... }).

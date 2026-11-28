@@ -107,6 +107,8 @@ export const api = {
   simBankAdmin: () => request('/admin/sim-bank'),
   // Automatic invoice ingestion (administrators). No tokens ever reach the dashboard.
   ingestion: () => request('/ingestion'),
+  // The mailboxes a reviewer may sync (provider, label, state, address).
+  mailboxes: () => request('/ingestion/mailboxes'),
   ingestionItems: (params) => request(`/ingestion/items${query(params)}`),
   connectMailbox: (provider) => request(`/ingestion/${provider}/connect`, json({})),
   disconnectMailbox: (provider) => request(`/ingestion/${provider}/disconnect`, json({})),
