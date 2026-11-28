@@ -2,25 +2,50 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Wizard } from './wizard.js';
 import { stageRows, resultSentence, awaitsDecision } from './addInvoice.js';
+import { canCheckMailbox, mailboxesToCheck, mailboxOutcome, outcomeLines } from './mailbox.js';
 import { money } from '../format.js';
 
-// "Add an invoice": choose a sample or a file, watch the agent's stages, read
-// the result. The invoice is added through the existing endpoint (POST
-// /api/invoices, reviewer role, CSRF); nothing here decides anything.
-const STEPS = [
-  { key: 'choose', title: 'Choose an invoice', hint: 'Upload a file or pick a sample' },
+// "Add an invoice": choose a sample or a file (or, for an administrator, check
+// the mailbox), watch the agent's stages, read the result. Invoices are added
+// through the existing endpoints (POST /api/invoices, reviewer role, CSRF; the
+// mailbox through "Sync inbox now", administrators); nothing here decides anything.
+const steps = (mailbox) => [
+  { key: 'choose', title: 'Choose an invoice', hint: mailbox ? 'A file, a sample, or the mailbox' : 'Upload a file or pick a sample' },
   { key: 'check', title: 'The agent checks it', hint: 'Its steps, as it records them' },
   { key: 'result', title: 'The result', hint: 'What it found, in one sentence' },
 ];
 const REVEAL_MS = 350; // the recorded stages are shown one after another
 
-export default function AddWizard({ route, go, onError, onExit, onReview }) {
+function Stages({ rows }) {
+  return (
+    <ol className="simple-stages" aria-live="polite">
+      {rows.map((r) => (
+        <li key={r.stage} className={`simple-stage simple-stage-${r.state}`}>
+          <span className="simple-stage-mark" aria-hidden="true">
+            {r.state === 'done' ? '✓' : r.state === 'error' ? '!' : r.state === 'skipped' ? '–' : '…'}
+          </span>
+          {r.label}
+          {r.state === 'error' ? ' (could not finish)' : r.state === 'skipped' ? ' (skipped)' : ''}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const nameOf = (invoice) =>
+  [invoice?.extracted?.invoiceNumber || 'Invoice', invoice?.extracted?.vendorName ? `from ${invoice.extracted.vendorName}` : null].filter(Boolean).join(' ');
+
+export default function AddWizard({ route, go, user, onError, onExit, onReview }) {
   const [samples, setSamples] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [mail, setMail] = useState(null); // { outcome, details }: what the mailbox check found
+  const [mailboxes, setMailboxes] = useState(null); // the mailboxes an administrator can check
   const [working, setWorking] = useState(false);
+  const [checking, setChecking] = useState(false); // the mailbox check is running
   const [shown, setShown] = useState(0);
   const fileRef = useRef(null);
   const step = route.step;
+  const mayCheck = canCheckMailbox(user);
 
   useEffect(() => {
     api
@@ -28,6 +53,14 @@ export default function AddWizard({ route, go, onError, onExit, onReview }) {
       .then(setSamples)
       .catch((err) => onError(err.message));
   }, [onError]);
+
+  useEffect(() => {
+    if (!mayCheck) return;
+    api
+      .ingestion()
+      .then((s) => setMailboxes(mailboxesToCheck(s)))
+      .catch(() => setMailboxes([]));
+  }, [mayCheck]);
 
   // After a reload on a later step: the invoice from the address, all stages shown.
   useEffect(() => {
@@ -44,16 +77,21 @@ export default function AddWizard({ route, go, onError, onExit, onReview }) {
 
   // Reveal the recorded stages one by one once the agent has finished.
   useEffect(() => {
-    if (!detail || shown >= 6) return undefined;
+    if ((!detail && !mail?.details?.length) || shown >= 6) return undefined;
     const t = setTimeout(() => setShown((n) => n + 1), REVEAL_MS);
     return () => clearTimeout(t);
-  }, [detail, shown]);
+  }, [detail, mail, shown]);
 
-  const add = async (call) => {
+  const start = () => {
     setDetail(null);
+    setMail(null);
     setShown(0);
     setWorking(true);
     go({ screen: 'add', step: 2 });
+  };
+
+  const add = async (call) => {
+    start();
     try {
       const d = await call();
       setDetail(d);
@@ -66,24 +104,61 @@ export default function AddWizard({ route, go, onError, onExit, onReview }) {
     }
   };
 
+  // The existing Sync inbox now, for each mailbox; then the imported invoices as the agent left them.
+  const checkMailbox = async () => {
+    start();
+    setChecking(true);
+    try {
+      const results = [];
+      for (const box of mailboxes || []) {
+        try {
+          results.push({ label: box.label, data: await api.syncMailbox(box.provider) });
+        } catch (err) {
+          results.push({ label: box.label, error: err.message });
+        }
+      }
+      const outcome = mailboxOutcome(results);
+      const details = await Promise.all(outcome.imported.map((i) => api.invoice(i.invoiceId)));
+      setMail({ outcome, details });
+      // Nothing new to watch: straight to the result.
+      if (!details.length) go({ screen: 'add', step: 3 }, { replace: true });
+    } catch (err) {
+      onError(err.message);
+      go({ screen: 'add', step: 1 }, { replace: true });
+    } finally {
+      setWorking(false);
+      setChecking(false);
+    }
+  };
+
   const invoice = detail?.invoice || null;
   const rows = stageRows(detail?.run?.steps || [], shown);
-  const finished = Boolean(detail) && shown >= 6;
+  const finished = (Boolean(detail) || Boolean(mail)) && shown >= 6;
   // Step 2 or 3 with nothing added and nothing running (a reload mid-way): start again.
-  const effective = step > 1 && !detail && !working && !route.id ? 1 : step;
+  const effective = step > 1 && !detail && !mail && !working && !route.id ? 1 : step;
+  const invoices = Object.fromEntries((mail?.details || []).map((d) => [d.invoice._id, d.invoice]));
+  const again = () => {
+    setMail(null);
+    setDetail(null);
+    go({ screen: 'add', step: 1 });
+  };
 
   const nav =
     effective === 1
       ? { next: { hidden: true } }
       : effective === 2
         ? {
-            next: { label: finished ? 'See the result' : 'Checking…', disabled: !finished, onClick: () => go({ screen: 'add', id: invoice._id, step: 3 }) },
+            next: {
+              label: finished ? 'See the result' : 'Checking…',
+              disabled: !finished,
+              onClick: () => go(mail ? { screen: 'add', step: 3 } : { screen: 'add', id: invoice._id, step: 3 }),
+            },
             back: { hidden: true },
           }
-        : { next: { label: 'Add another', onClick: () => go({ screen: 'add', step: 1 }) }, back: { hidden: true } };
+        : { next: { label: 'Add another', onClick: again }, back: { hidden: true } };
 
   return (
-    <Wizard title="Add an invoice" steps={STEPS} step={effective} onExit={onExit} busy={working} {...nav}>
+    <Wizard title="Add an invoice" steps={steps(mayCheck)} step={effective} onExit={onExit} busy={working} {...nav}>
       {effective === 1 && (
         <div className="simple-choose">
           <p>Pick a sample invoice, or choose a PDF, photo or text file. The agent reads it and checks it; it never approves or pays anything.</p>
@@ -93,6 +168,27 @@ export default function AddWizard({ route, go, onError, onExit, onReview }) {
               Add this file
             </button>
           </div>
+          {mayCheck && (
+            <section className="simple-mailbox" aria-labelledby="simple-mailbox-title">
+              <h2 className="simple-section" id="simple-mailbox-title">
+                Or the mailbox
+              </h2>
+              {mailboxes === null ? (
+                <p className="hint">Looking for the mailbox…</p>
+              ) : mailboxes.length ? (
+                <>
+                  <p className="hint">
+                    Imports the invoices that arrived by email in {mailboxes.map((m) => m.account || m.label).join(' and ')}, the same as Sync inbox now on the Admin screen.
+                  </p>
+                  <button className="btn btn-outline wizard-btn simple-mailbox-btn" disabled={working} onClick={checkMailbox}>
+                    Check the mailbox now
+                  </button>
+                </>
+              ) : (
+                <p className="hint">No mailbox is connected. An administrator can connect one in Full view, on the Admin screen.</p>
+              )}
+            </section>
+          )}
           <h2 className="simple-section">Or a sample</h2>
           {!samples ? (
             <p className="hint">Loading the samples…</p>
@@ -113,23 +209,27 @@ export default function AddWizard({ route, go, onError, onExit, onReview }) {
           )}
         </div>
       )}
-      {effective === 2 && (
+      {effective === 2 && !mail && (
         <div>
-          <p>{finished ? 'The agent has finished. Its steps, as it recorded them:' : 'The agent is checking the invoice…'}</p>
-          <ol className="simple-stages" aria-live="polite">
-            {rows.map((r) => (
-              <li key={r.stage} className={`simple-stage simple-stage-${r.state}`}>
-                <span className="simple-stage-mark" aria-hidden="true">
-                  {r.state === 'done' ? '✓' : r.state === 'error' ? '!' : r.state === 'skipped' ? '–' : '…'}
-                </span>
-                {r.label}
-                {r.state === 'error' ? ' (could not finish)' : r.state === 'skipped' ? ' (skipped)' : ''}
-              </li>
-            ))}
-          </ol>
+          <p>{checking ? 'Checking the mailbox for new invoices…' : finished ? 'The agent has finished. Its steps, as it recorded them:' : 'The agent is checking the invoice…'}</p>
+          {!checking && <Stages rows={rows} />}
         </div>
       )}
-      {effective === 3 && invoice && (
+      {effective === 2 && mail && (
+        <div className="simple-mail-progress">
+          <p>
+            {mail.details.length === 1 ? 'One new invoice came in by email.' : `${mail.details.length} new invoices came in by email.`}{' '}
+            {finished ? 'The agent has finished. Its steps, as it recorded them:' : 'The agent is checking them…'}
+          </p>
+          {mail.details.map((d) => (
+            <div key={d.invoice._id} className="simple-mail-invoice">
+              <h3>{nameOf(d.invoice)}</h3>
+              <Stages rows={stageRows(d.run?.steps || [], shown)} />
+            </div>
+          ))}
+        </div>
+      )}
+      {effective === 3 && !mail && invoice && (
         <div className="simple-result" role="status">
           <p className="simple-result-sentence">{resultSentence(invoice)}</p>
           {awaitsDecision(invoice) && (
@@ -138,6 +238,20 @@ export default function AddWizard({ route, go, onError, onExit, onReview }) {
             </button>
           )}
         </div>
+      )}
+      {effective === 3 && mail && (
+        <ul className="simple-mail-result" role="status" aria-label="What the mailbox check found">
+          {outcomeLines(mail.outcome, invoices).map((line, i) => (
+            <li key={`${line.kind}-${i}`} className={`simple-mail-line simple-mail-${line.kind}`}>
+              <p>{line.text}</p>
+              {line.kind === 'imported' && awaitsDecision(invoices[line.invoiceId]) && (
+                <button className="btn btn-primary wizard-btn" onClick={() => onReview(line.invoiceId)}>
+                  Review {invoices[line.invoiceId]?.extracted?.invoiceNumber || 'it'} now
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </Wizard>
   );

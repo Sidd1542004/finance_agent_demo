@@ -108,4 +108,19 @@ system's roles. The approver decides; the reviewer parks invoices that need more
   is already on screen: continue from step 1.
 - **A card doesn't update.** Click **Back to my tasks** or refresh the page.
 - **Start again.** As the administrator, press **Load demo month** (deletes everything), then
-  refresh the three windows.
+  refresh the three windows. With the AI reader on, it takes a little longer than before: when
+  Groq's per-minute limit is reached it now waits and tries again, instead of leaving invoices
+  flagged "AI reader unavailable".
+- **An emailed invoice is stuck in "Received".** Its import was cut off (for example by a server
+  restart) before the agent started. The next mailbox check finishes it on its own. To do it now,
+  wait a minute after it arrived, then as the reviewer:
+  - **Simple:** it is first in **Invoices to decide**. Open it, choose **Decide**, then **Let the
+    agent read it**, then **Confirm**.
+  - **Full view:** open the invoice and press **Process again**.
+
+## Optional: an invoice by email (administrator, about 1 minute)
+
+With a mailbox connected (Full view, Admin), an administrator's **Add an invoice** has a third
+option: **Check the mailbox now**. It is the same as **Sync inbox now** on the Admin screen: the
+agent's steps for each new invoice, then one sentence per email attachment, with **Review … now**.
+If nothing new arrived, it says **No new invoices**. Send the email a minute before you show this.

@@ -137,6 +137,20 @@ test('step 1 sentence: plain words from the state, no check codes, readable date
   assert.equal(stateSentence(null), '');
 });
 
+test('an invoice the agent never read (Received, no run): "Let the agent read it", for a reviewer only', async () => {
+  const { notReadYet } = await import('../src/simple/review.js');
+  const stuckInvoice = { invoice: { status: 'received', checks: [] }, run: null, actions: [action('rerun')] };
+  assert.equal(notReadYet(stuckInvoice), true);
+  assert.equal(notReadYet({ ...stuckInvoice, run: { _id: 'r1' } }), false, 'the agent has started');
+  assert.equal(notReadYet({ invoice: { status: 'needs_review' }, run: null }), false);
+  const [option] = decideOptions(stuckInvoice, REVIEWER);
+  assert.deepEqual([option.id, option.label], ['rerun', 'Let the agent read it']);
+  assert.match(option.help, /never started/);
+  assert.deepEqual(decideOptions({ ...stuckInvoice, actions: [action('rerun', { permitted: false })] }, APPROVER), [], 'not offered to an approver');
+  // On an invoice the agent has read, the same action keeps its usual words.
+  assert.equal(decideOptions({ invoice: { status: 'needs_review', checks: [] }, run: {}, actions: [action('rerun')] }, REVIEWER)[0].label, 'Check it again');
+});
+
 test('skip: the next invoice in the person’s order, wrapping to the first; none when it is the only one', async () => {
   const { nextInQueue } = await import('../src/simple/review.js');
   assert.equal(nextInQueue(['a', 'b', 'c'], 'a'), 'b');

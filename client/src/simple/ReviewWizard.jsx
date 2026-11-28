@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { money, day } from '../format.js';
 import { Wizard } from './wizard.js';
-import { checkSentence, statusSentence } from './plain.js';
-import { splitChecks, decideOptions, suggestedNote, noteReady, quantityRows, isConflict, remainingAfter, stateSentence, nextInQueue } from './review.js';
+import { checkSentence, statusSentence, RERUN_UNREAD } from './plain.js';
+import { splitChecks, decideOptions, suggestedNote, noteReady, quantityRows, isConflict, remainingAfter, stateSentence, nextInQueue, notReadYet } from './review.js';
 import { Disputes, Documents } from '../views/Invoices.jsx';
 
 // "Review an invoice": what the agent found, decide, add a note, done. Every
@@ -90,6 +90,7 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const title = `Review ${e.invoiceNumber || 'invoice'}${e.vendorName ? ` from ${e.vendorName}` : ''}`;
   const { problems, passed } = splitChecks(inv.checks || []);
   const rows = quantityRows(inv);
+  const unread = notReadYet(detail);
 
   let nav;
   if (step === 1) nav = { next: { label: 'Decide', onClick: () => to(2) } };
@@ -123,12 +124,23 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
               This invoice changed; here’s the latest. {changed}
             </p>
           )}
-          <p className="review-sentence">{stateSentence(state.state)}</p>
-          <p className="hint">
-            {money(e.total, e.currency || 'AUD')}
-            {e.dueDate ? `, due ${day(e.dueDate)}` : ''}. {statusSentence(inv.status)}
-          </p>
-          {problems.length ? (
+          {unread ? (
+            <>
+              <p className="review-sentence">The agent has not read this invoice yet.</p>
+              <p className="review-unread" role="note">
+                It arrived ({inv.source?.filename || 'a file'}), but it stopped before the agent started, so nothing has been checked. Choose Decide, then “{RERUN_UNREAD.label}”.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="review-sentence">{stateSentence(state.state)}</p>
+              <p className="hint">
+                {money(e.total, e.currency || 'AUD')}
+                {e.dueDate ? `, due ${day(e.dueDate)}` : ''}. {statusSentence(inv.status)}
+              </p>
+            </>
+          )}
+          {unread ? null : problems.length ? (
             <ul className="review-problems" aria-label="Problems">
               {problems.map((c) => (
                 <li key={c.id}>{checkSentence(c)}</li>

@@ -5,7 +5,8 @@
 // Local only, on a throwaway database (never Production, never server/.env's database):
 //   1. a local MongoDB, and the API with DEMO_MODE=true, SUPPLIER_EMAIL_MODE=outbox,
 //      MONGODB_URI=mongodb://127.0.0.1:<port>/<throwaway db> (set in the shell; dotenv
-//      does not override it) and CORS_ORIGINS=http://localhost:4173;
+//      does not override it) and CORS_ORIGINS=http://localhost:4173, started with a
+//      simulated mailbox: `node scripts/simulated-mailbox-server.mjs server`;
 //   2. `node scripts/simple-demo-seed.mjs server` (same shell): the demo accounts and a fresh demo month;
 //   3. the built client: `npm run build --prefix client && npx --prefix client vite preview --port 4173`;
 //   4. Playwright (not a project dependency): `npm i playwright@1.57.0` in a scratch folder, copy
@@ -15,10 +16,13 @@
 //             -> review HOS-10517 -> Put on hold (hold is a reviewer action)
 //   approver: Home -> review BG-2026-0914 (the clean, large invoice) -> Approve
 //   payer:    Home -> "Payments to schedule" opens the existing Payments screen
+//   admin:    Add an invoice -> Check the mailbox now (one email: imported and read), again (No new invoices)
 import { chromium } from 'playwright';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const BASE = 'http://localhost:4173';
+const MAILBOX = 'http://127.0.0.1:4010'; // the simulated mailbox's control (scripts/simulated-mailbox-server.mjs)
 const OUT = process.argv[2];
 fs.mkdirSync(OUT, { recursive: true });
 const DESKTOP = { width: 1280, height: 900 };
@@ -151,6 +155,42 @@ await sam.locator('.simple-card-payments').getByRole('button', { name: 'Open pay
 await sam.getByRole('navigation', { name: 'Workflows' }).waitFor();
 console.log('payer lands on:', await sam.locator('.mainnav-item[aria-current=page]').textContent());
 await shot(sam, 'payer-payments-screen');
+
+// ----- administrator: Check the mailbox now (the simulated mailbox) -----
+// One email arrives with an invoice PDF; the check imports it and the agent reads it.
+// Checked again: nothing new.
+const control = (what, body = {}) =>
+  fetch(`${MAILBOX}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => {
+    if (!r.ok) throw new Error(`simulated mailbox ${what}: ${r.status} ${await r.text()}`);
+    return r.json();
+  });
+await control('connect');
+await control('clear');
+// OUT is <repo>/docs/screenshots, so the repository's sample PDF is two folders up.
+await control('add', { file: path.resolve(OUT, '..', '..', 'samples', 'clean.pdf'), filename: 'HOS-10482-november.pdf' });
+const ada = await signIn('ada@demo.example');
+await ada.getByRole('button', { name: 'Add an invoice' }).click();
+await atStep(ada, 'Step 1 of 3', 'Choose an invoice');
+await ada.getByRole('button', { name: 'Check the mailbox now' }).waitFor();
+await shot(ada, 'mailbox-choose');
+await ada.getByRole('button', { name: 'Check the mailbox now' }).click();
+await ada.getByText('One new invoice came in by email.').waitFor({ timeout: 90000 });
+await ada.getByRole('button', { name: 'See the result' }).waitFor();
+await shot(ada, 'mailbox-agent-checks');
+await ada.getByRole('button', { name: 'See the result' }).click();
+await atStep(ada, 'Step 3 of 3', 'The result');
+const imported = await ada.locator('.simple-mail-line').allTextContents();
+console.log('mailbox result:', imported.join(' | '));
+if (!(imported.length === 1 && /HOS-10482-november\.pdf: Invoice HOS-10482/.test(imported[0])))
+  problems.push(`mailbox: expected one imported invoice, got ${imported.join(' | ')}`);
+await shot(ada, 'mailbox-result');
+await ada.getByRole('button', { name: 'Add another' }).click();
+await ada.getByRole('button', { name: 'Check the mailbox now' }).click();
+await atStep(ada, 'Step 3 of 3', 'The result');
+const again = await ada.locator('.simple-mail-line').allTextContents();
+console.log('mailbox again:', again.join(' | '));
+if (again.join() !== 'No new invoices.') problems.push(`mailbox again: expected "No new invoices.", got ${again.join(' | ')}`);
+await shot(ada, 'mailbox-nothing-new');
 
 await browser.close();
 fs.writeFileSync(

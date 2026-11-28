@@ -2673,6 +2673,60 @@ button.ask-ref {
 .simple-result-sentence {
   font-size: 18px;
 }
+/* "Check the mailbox now" (Add an invoice). */
+.simple-mailbox {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.simple-mailbox .hint {
+  margin: 0;
+}
+.simple-mail-invoice h3 {
+  font-size: 16px;
+  margin: 16px 0 4px;
+}
+.simple-mail-result {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.simple-mail-line {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--r);
+  background: var(--bg);
+}
+.simple-mail-line p {
+  margin: 0;
+  font-size: 16px;
+}
+.simple-mail-imported {
+  border-left-color: var(--ok);
+}
+.simple-mail-duplicate,
+.simple-mail-rejected,
+.simple-mail-none {
+  border-left-color: var(--line);
+}
+.simple-mail-failed,
+.simple-mail-error {
+  border-left-color: var(--err);
+  background: var(--err-wash);
+}
+/* The review wizard on an invoice the agent never read. */
+.review-unread {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--gold);
+  background: var(--gold-wash);
+  border-radius: var(--r);
+}
 .review-sentence {
   font-size: 18px;
   font-weight: 600;

@@ -74,6 +74,12 @@ export const ACTION_PLAIN = Object.freeze({
   clear_duplicate: { label: 'Not a duplicate', help: 'Confirm it is not a duplicate. The agent checks it again.' },
 });
 
+/** "Process again" on an invoice the agent never read (Received, its import cut off). */
+export const RERUN_UNREAD = Object.freeze({
+  label: 'Let the agent read it',
+  help: 'The agent never started on this invoice (its import was cut off). It reads and checks it now; nothing is approved or paid.',
+});
+
 /** A note to start from for each action (the person can change it). */
 export const NOTE_SUGGESTION = Object.freeze({
   approve: 'Checked against the purchase order and the delivery.',

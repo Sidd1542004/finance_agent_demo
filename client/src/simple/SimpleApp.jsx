@@ -61,7 +61,7 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
         {route.screen === 'review' ? (
           <ReviewWizard key={route.id} route={route} go={go} user={user} onError={onError} onExit={home} onOpenFull={onOpenFull} />
         ) : route.screen === 'add' ? (
-          <AddWizard route={route} go={go} onError={onError} onExit={home} onReview={review} />
+          <AddWizard route={route} go={go} user={user} onError={onError} onExit={home} onReview={review} />
         ) : tasks ? (
           <Home data={tasks} user={user} onOpen={openCard} onAdd={() => go({ screen: 'add' })} />
         ) : (

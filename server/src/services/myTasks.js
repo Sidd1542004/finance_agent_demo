@@ -17,8 +17,8 @@
 //             caught by type with their invoices' value, and an ESTIMATE of the hours saved
 //             (6 minutes per invoice, labelled as an estimate)
 
-import { ROLES, Invoice, Payment, VendorQuery, BankStatement, BeneficiaryChange, SupplierDispute } from '../models/index.js';
-import { allowedActions, approvedBySamePerson, AWAITING_DECISION } from '../agent/finance/lifecycle.js';
+import { ROLES, Invoice, Payment, VendorQuery, BankStatement, BeneficiaryChange, SupplierDispute, AgentRun } from '../models/index.js';
+import { allowedActions, approvedBySamePerson, AWAITING_DECISION, readerState } from '../agent/finance/lifecycle.js';
 import { receivedOnly } from '../agent/finance/rules.js';
 import { monthOf } from '../agent/finance/reportFigures.js';
 import { effectiveRoles } from '../auth/roles.js';
@@ -29,7 +29,7 @@ import { requireActor } from './actor.js';
 export const MINUTES_SAVED_PER_INVOICE = 6;
 const OPEN_LINE = ['suggested', 'exception', 'unmatched'];
 const DECISIONS = ['approve', 'approve_received', 'reject', 'hold', 'request_correction', 'edit_fields', 'link_po', 'rerun', 'clear_duplicate'];
-const URGENCY = { needs_review: 0, on_hold: 1, under_review: 2, failed: 3 };
+const URGENCY = { received: -1, needs_review: 0, on_hold: 1, under_review: 2, failed: 3 };
 
 const money = (n) => `AUD ${Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -44,12 +44,15 @@ export async function getMyTasks(actor) {
   const policy = config.policy;
   const tasks = {};
 
-  // Invoices awaiting a decision where this person has an action they may take now.
-  const waiting = await Invoice.find({ status: { $in: AWAITING_DECISION } }).lean();
+  // Invoices awaiting a decision where this person has an action they may take now,
+  // and invoices stuck in Received that the agent never read (Process again).
+  const waiting = await Invoice.find({ status: { $in: [...AWAITING_DECISION, 'received'] } }).lean();
+  const received = waiting.filter((i) => i.status === 'received').map((i) => i._id);
+  const read = new Set(received.length ? (await AgentRun.distinct('invoiceId', { invoiceId: { $in: received } })).map(String) : []);
   const payments = await Payment.find({ invoiceId: { $in: waiting.map((i) => i._id) } }).lean();
   const mine = waiting.filter((inv) => {
     const payment = payments.find((p) => String(p.invoiceId) === String(inv._id)) || null;
-    const ctx = { payment, receivedOnly: receivedOnly(inv, policy.gstRatePct), policy, actor };
+    const ctx = { payment, receivedOnly: receivedOnly(inv, policy.gstRatePct), policy, actor, ...readerState(inv, read.has(String(inv._id))) };
     return allowedActions(inv, ctx).some((a) => DECISIONS.includes(a.id) && a.enabled && a.permitted);
   });
   mine.sort((a, b) => (URGENCY[a.status] ?? 9) - (URGENCY[b.status] ?? 9) || dueOf(a).localeCompare(dueOf(b)));

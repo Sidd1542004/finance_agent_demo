@@ -137,6 +137,16 @@ export function statusFromChecks(checks) {
  *   note   'required' | 'optional' | 'if_exceptions' (required when checks failed)
  *   role   'reviewer' | 'approver' | 'payer' (the signed-in actor's roles; see auth/roles.js)
  */
+// An invoice still Received this long after it was created, with no agent run, was
+// never read (its import or upload was cut off): it may be processed again.
+export const STUCK_AFTER_MS = 60 * 1000;
+
+/** What blockedReason needs to know about the agent for a Received invoice ({ agentRun, receivedAgoMs }). */
+export function readerState(invoice, hasRun, now = Date.now()) {
+  if (invoice?.status !== 'received') return {};
+  return { agentRun: Boolean(hasRun), receivedAgoMs: now - new Date(invoice.createdAt || now).getTime() };
+}
+
 export const ACTIONS = {
   approve: { label: 'Approve', from: AWAITING_DECISION, to: 'approved', note: 'if_exceptions', role: 'approver', confirm: true },
   approve_received: { label: 'Approve received quantity only', from: AWAITING_DECISION, to: 'approved', note: 'optional', role: 'approver', confirm: true },
@@ -145,7 +155,9 @@ export const ACTIONS = {
   request_correction: { label: 'Request corrected invoice', from: AWAITING_DECISION, to: 'on_hold', note: 'required', role: 'reviewer' },
   link_po: { label: 'Link purchase order', from: AWAITING_DECISION, to: null, note: 'optional', role: 'reviewer' },
   clear_duplicate: { label: 'Not a duplicate', from: AWAITING_DECISION, to: null, note: 'required', role: 'approver', confirm: true },
-  rerun: { label: 'Process again', from: [...AWAITING_DECISION, 'failed'], to: null, note: 'optional', role: 'reviewer' },
+  // Also from Received, for an invoice the agent never started reading (an import
+  // cut off by a restart): see blockedReason and readerState.
+  rerun: { label: 'Process again', from: [...AWAITING_DECISION, 'failed', 'received'], to: null, note: 'optional', role: 'reviewer' },
   // Correct fields the reader got wrong. The agent then checks the invoice
   // again on the corrected values; nothing is approved by correcting it.
   edit_fields: { label: 'Edit fields', from: [...AWAITING_DECISION, 'failed'], to: null, note: 'required', role: 'reviewer' },
@@ -217,6 +229,12 @@ export function blockedReason(invoice, actionId, ctx = {}) {
     }
     case 'clear_duplicate':
       return failedIds.includes('duplicate') ? null : 'The invoice is not flagged as a possible duplicate.';
+    case 'rerun':
+      // From Received only when the agent never started: no run, and not just arrived
+      // (an import or upload starts its run within a second of creating the invoice).
+      if (status !== 'received') return null;
+      if (ctx.agentRun !== false) return 'The agent is already reading this invoice.';
+      return ctx.receivedAgoMs >= STUCK_AFTER_MS ? null : 'The agent is about to read this invoice. If it is still Received in a minute, process it again.';
     case 'start_recovery':
       return recovery?.status === 'open' ? 'A recovery is already open.' : null;
     case 'close_recovery':

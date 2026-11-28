@@ -20,3 +20,7 @@ Taken by the Playwright run of the demo path on a fresh demo month (local databa
 - 16-review-bg-done: [desktop](16-review-bg-done-desktop.png), [phone](16-review-bg-done-phone.png)
 - 17-payer-home: [desktop](17-payer-home-desktop.png), [phone](17-payer-home-phone.png)
 - 18-payer-payments-screen: [desktop](18-payer-payments-screen-desktop.png), [phone](18-payer-payments-screen-phone.png)
+- 19-mailbox-choose: [desktop](19-mailbox-choose-desktop.png), [phone](19-mailbox-choose-phone.png)
+- 20-mailbox-agent-checks: [desktop](20-mailbox-agent-checks-desktop.png), [phone](20-mailbox-agent-checks-phone.png)
+- 21-mailbox-result: [desktop](21-mailbox-result-desktop.png), [phone](21-mailbox-result-phone.png)
+- 22-mailbox-nothing-new: [desktop](22-mailbox-nothing-new-desktop.png), [phone](22-mailbox-nothing-new-phone.png)

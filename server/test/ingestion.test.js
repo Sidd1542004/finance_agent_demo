@@ -28,7 +28,7 @@ const { configureIngestion } = await import('../src/services/ingestion.js');
 const { config } = await import('../src/config.js');
 const { createSealer } = await import('../src/ingestion/secrets.js');
 const { triage, checkFile, safeFilename, senderAllowed, addressOf } = await import('../src/ingestion/attachments.js');
-const { Invoice, Payment, PaymentJob, IngestionItem, IngestionSource, AuditEvent, InvoiceDocument } = await import('../src/models/index.js');
+const { Invoice, Payment, PaymentJob, IngestionItem, IngestionSource, AuditEvent, InvoiceDocument, AgentRun } = await import('../src/models/index.js');
 const { CSRF_REFUSED } = await import('../src/auth/middleware.js');
 const { renderInvoiceText, sampleInvoices } = await import('../src/seed/data.js');
 
@@ -558,6 +558,100 @@ test('a failed AI read is retried later and then imported, without a second invo
   assert.equal(inv.source.scan.model, 'fake-vision');
   assert.notEqual(inv.status, 'approved');
   assert.equal((await ingestionAudit('invoice_created')).filter((e) => e.subjectId === String(item._id)).length, 1);
+});
+
+// ---------- an import cut off after the invoice was created (18 Nov) ----------
+
+/**
+ * Import one email whose attachment gets as far as the invoice record and then
+ * stops: the agent never runs. `stop` says what the stopped process left behind.
+ */
+async function importThenStop(messageId, filename, data, stop) {
+  configureIngestion({
+    cfg,
+    fetchImpl: routeFetch,
+    vision,
+    now,
+    log: quietLog,
+    process: async () => {
+      throw new Error('the server stopped here');
+    },
+  });
+  try {
+    google.add({ id: messageId, parts: [pdf('1', filename, data)] });
+    await admin.post('/api/ingestion/gmail/sync');
+  } finally {
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+  }
+  const item = (await items({ messageId }))[0];
+  const leftover = await Invoice.findOne({ 'source.email.itemId': String(item._id) }).lean();
+  assert.equal(leftover.status, 'received', 'the invoice record exists, still Received');
+  assert.equal(await AgentRun.countDocuments({ invoiceId: leftover._id }), 0, 'no agent run');
+  if (stop === 'before the link') {
+    // As found on 18 Nov: the process ended before the email was linked to its invoice
+    // or the file stored, with nothing recorded; the item stays claimed until its lease runs out.
+    await IngestionItem.updateOne(
+      { _id: item._id },
+      { $set: { status: 'processing', leaseUntil: new Date(Date.now() - 1000), invoiceId: null, reason: null, nextAttemptAt: null, finishedAt: null } },
+    );
+    await InvoiceDocument.deleteOne({ invoiceId: leftover._id });
+  }
+  return { item, leftover };
+}
+
+test('an import cut off before it was linked is finished by the next sync, not called a duplicate of its own invoice', async () => {
+  const { item, leftover } = await importThenStop('m-cut-1', 'SCP-7802_corrected_invoice.pdf', Buffer.concat([QTY, Buffer.from('\n%% cut-1\n')]), 'before the link');
+  const invoices = await Invoice.countDocuments();
+
+  const res = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.imported, 1, JSON.stringify(res.data));
+  assert.equal(res.data.duplicates, 0);
+  assert.deepEqual(
+    res.data.items.map((x) => [x.id, x.status, x.invoiceId]),
+    [[String(item._id), 'imported', String(leftover._id)]],
+  );
+
+  const after = (await items({ messageId: 'm-cut-1' }))[0];
+  assert.equal(after.status, 'imported');
+  assert.equal(String(after.invoiceId), String(leftover._id), 'linked to the invoice it created');
+  assert.notEqual(String(after.duplicateOf), String(leftover._id), 'not a duplicate of its own invoice');
+  const inv = await Invoice.findById(leftover._id).lean();
+  assert.ok(!['received', 'processing'].includes(inv.status), `the agent read it: ${inv.status}`);
+  assert.notEqual(inv.status, 'approved');
+  assert.equal(await AgentRun.countDocuments({ invoiceId: leftover._id }), 1, 'one agent run');
+  assert.equal(await Invoice.countDocuments(), invoices, 'no second invoice');
+  assert.ok(await InvoiceDocument.exists({ invoiceId: leftover._id }), 'the original file is stored');
+  assert.equal((await ingestionAudit('import_resumed')).filter((e) => e.subjectId === String(item._id)).length, 1);
+});
+
+test('an import cut off after it was linked: the retry runs the agent on the Received invoice', async () => {
+  const { item, leftover } = await importThenStop('m-cut-2', 'cut-2.pdf', Buffer.concat([QTY, Buffer.from('\n%% cut-2\n')]), 'after the link');
+  assert.equal(String(item.invoiceId), String(leftover._id));
+  assert.equal(item.status, 'failed');
+
+  const retry = await admin.post(`/api/ingestion/items/${item._id}/retry`);
+  assert.equal(retry.status, 200, JSON.stringify(retry.data));
+  assert.equal(retry.data.item.status, 'imported');
+  const inv = await Invoice.findById(leftover._id).lean();
+  assert.ok(!['received', 'processing'].includes(inv.status), `the agent read it: ${inv.status}`);
+  assert.equal(await AgentRun.countDocuments({ invoiceId: leftover._id }), 1);
+});
+
+test('the same file in another email is still a duplicate, even of an invoice whose import was resumed', async () => {
+  const first = (await items({ messageId: 'm-cut-1' }))[0];
+  const invoices = await Invoice.countDocuments();
+  google.add({ id: 'm-cut-1-again', parts: [pdf('1', 'SCP-7802_corrected_invoice.pdf', Buffer.concat([QTY, Buffer.from('\n%% cut-1\n')]))] });
+  const res = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(res.data.duplicates, 1, JSON.stringify(res.data));
+  const dup = (await items({ messageId: 'm-cut-1-again' }))[0];
+  assert.equal(dup.status, 'duplicate');
+  assert.equal(String(dup.duplicateOf), String(first.invoiceId));
+  assert.deepEqual(
+    res.data.items.map((x) => [x.status, x.duplicateOf]),
+    [['duplicate', String(first.invoiceId)]],
+  );
+  assert.equal(await Invoice.countDocuments(), invoices, 'no new invoice');
 });
 
 test('when the agent fails on a created invoice, the retry re-runs it instead of creating another', async () => {

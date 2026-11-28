@@ -3,7 +3,7 @@
 // the server (GET /api/invoices/:id, `actions`, each with enabled and permitted
 // for the signed-in person), only shown in plain words.
 
-import { ACTION_PLAIN, NOTE_SUGGESTION, isProblem } from './plain.js';
+import { ACTION_PLAIN, NOTE_SUGGESTION, RERUN_UNREAD, isProblem } from './plain.js';
 import { hasRole } from '../format.js';
 
 export const VARIANCE_CHECKS = ['quantity_match', 'price_match', 'tax_charged'];
@@ -21,10 +21,12 @@ export function splitChecks(checks = []) {
  */
 export function decideOptions(detail, user) {
   const order = Object.keys(ACTION_PLAIN);
+  const unread = notReadYet(detail);
+  const plain = (id) => (id === 'rerun' && unread ? RERUN_UNREAD : ACTION_PLAIN[id]);
   const actions = (detail?.actions || [])
     .filter((a) => a.enabled && a.permitted && ACTION_PLAIN[a.id])
     .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
-    .map((a) => ({ id: a.id, label: ACTION_PLAIN[a.id].label, help: ACTION_PLAIN[a.id].help, noteRequired: Boolean(a.noteRequired), kind: 'action' }));
+    .map((a) => ({ id: a.id, label: plain(a.id).label, help: plain(a.id).help, noteRequired: Boolean(a.noteRequired), kind: 'action' }));
   const variance = (detail?.invoice?.checks || []).some((c) => c.status === 'fail' && VARIANCE_CHECKS.includes(c.id));
   if (variance && hasRole(user, 'reviewer', 'approver', 'admin'))
     actions.push({
@@ -36,6 +38,9 @@ export function decideOptions(detail, user) {
     });
   return actions;
 }
+
+/** The agent never read this invoice: still Received, with no agent run (an import cut off by a restart). */
+export const notReadYet = (detail) => detail?.invoice?.status === 'received' && !detail?.run;
 
 /** The note to start from (the person can change it). */
 export const suggestedNote = (actionId) => NOTE_SUGGESTION[actionId] ?? '';
