@@ -2350,7 +2350,15 @@ button.ask-ref {
   }
 }
 
+/* The wizard. Phone first: the steps as a compact row above the step; from
+   900px a card with the steps in a panel on the left (number, name, one line
+   each, joined by a line) and the step on the right. */
+.simple-main-wizard {
+  max-width: 1180px;
+}
 .wizard {
+  --wizard-rail: #eef2f7;
+  --wizard-ring: #a3aebb;
   max-width: 760px;
   margin: 0 auto;
 }
@@ -2386,11 +2394,15 @@ button.ask-ref {
 .wizard-step-n {
   display: inline-grid;
   place-items: center;
+  flex: none;
   width: 24px;
   height: 24px;
   border-radius: 50%;
   background: var(--line);
   font-weight: 700;
+}
+.wizard-step-hint {
+  display: none;
 }
 .wizard-current {
   background: var(--navy);
@@ -2404,12 +2416,24 @@ button.ask-ref {
   background: var(--ok);
   color: #fff;
 }
+.wizard-head {
+  margin: 12px 0 0;
+}
 .wizard-where {
-  font-weight: 600;
-  margin: 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+.wizard-step-heading {
+  font-size: 22px;
+  margin: 2px 0 0;
+}
+.wizard-step-sub {
+  color: var(--muted);
+  margin: 2px 0 0;
 }
 .wizard-body {
-  margin: 8px 0 16px;
+  margin: 12px 0 16px;
 }
 .wizard-nav {
   display: flex;
@@ -2429,6 +2453,156 @@ button.ask-ref {
   }
   .wizard-current .wizard-step-title {
     display: inline;
+  }
+}
+
+@media (min-width: 900px) {
+  .wizard {
+    max-width: none;
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      'rail exit'
+      'rail main';
+    column-gap: 48px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 16px;
+    box-shadow: 0 1px 3px rgba(11, 31, 51, 0.06);
+  }
+  .wizard-rail {
+    grid-area: rail;
+    background: var(--wizard-rail);
+    border-radius: 14px;
+    padding: 28px 24px;
+  }
+  .wizard-title {
+    font-size: 17px;
+    line-height: 1.35;
+    margin: 0 0 32px;
+  }
+  .wizard-progress {
+    display: block;
+    margin: 0;
+  }
+  .wizard-step {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 14px;
+    position: relative;
+    padding: 0 0 40px;
+    border-radius: 0;
+    background: none;
+    color: var(--ink);
+    font-size: 15px;
+  }
+  .wizard-step:last-child {
+    padding-bottom: 0;
+  }
+  /* The line down to the next step. */
+  .wizard-step:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 13px;
+    top: 36px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--line);
+  }
+  .wizard-done:not(:last-child)::after {
+    background: var(--ok);
+  }
+  .wizard-step-n {
+    width: 28px;
+    height: 28px;
+    background: transparent;
+    border: 1.5px solid var(--wizard-ring);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .wizard-current {
+    background: none;
+    color: var(--ink);
+  }
+  .wizard-current .wizard-step-n {
+    background: var(--navy);
+    border-color: var(--navy);
+    color: #fff;
+  }
+  .wizard-done .wizard-step-n {
+    background: var(--ok);
+    border-color: var(--ok);
+    color: #fff;
+  }
+  .wizard-step-text {
+    display: grid;
+    gap: 2px;
+    padding-top: 3px;
+  }
+  .wizard-step-title {
+    font-weight: 600;
+  }
+  .wizard-step:not(.wizard-current):not(.wizard-done) .wizard-step-title {
+    color: var(--muted);
+  }
+  .wizard-step-hint {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .wizard-exit {
+    grid-area: exit;
+    justify-self: start;
+    margin-top: 8px;
+    padding: 0 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--bg);
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .wizard-exit:hover {
+    background: var(--bg-alt);
+  }
+  .wizard-main {
+    grid-area: main;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 520px;
+    padding: 0 16px 8px 0;
+  }
+  .wizard-head {
+    margin: 32px 0 0;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .wizard-step-heading {
+    font-size: 30px;
+    margin-top: 4px;
+  }
+  .wizard-body {
+    flex: 1;
+    margin: 24px 0;
+  }
+  .wizard-nav {
+    position: static;
+    border-top: 0;
+    padding: 0;
+    background: none;
+  }
+  .wizard-btn {
+    flex: 0 0 auto;
+    min-width: 160px;
+  }
+  .wizard-nav .btn-primary {
+    margin-left: auto;
   }
 }
 .simple-file {

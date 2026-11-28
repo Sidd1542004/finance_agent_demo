@@ -11,10 +11,10 @@ import { Disputes, Documents } from '../views/Invoices.jsx';
 // /api/invoices/:id/actions/:action): the server checks the role, CSRF, the
 // status (compare-and-set) and the note, and records it in the audit log.
 const STEPS = [
-  { key: 'found', title: 'What the agent found' },
-  { key: 'decide', title: 'Decide' },
-  { key: 'note', title: 'Add a note' },
-  { key: 'done', title: 'Done' },
+  { key: 'found', title: 'What the agent found', hint: 'The problems, the documents and the quantities' },
+  { key: 'decide', title: 'Decide', hint: 'Choose what happens to this invoice' },
+  { key: 'note', title: 'Add a note', hint: 'Say why, for the record' },
+  { key: 'done', title: 'Done', hint: 'What is left for you' },
 ];
 
 export default function ReviewWizard({ route, go, user, onError, onExit, onOpenFull }) {

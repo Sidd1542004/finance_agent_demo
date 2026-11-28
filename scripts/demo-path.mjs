@@ -55,12 +55,19 @@ async function shot(page, name) {
   shots.push(base);
   console.log(`shot ${base}`);
 }
+// Wait until the wizard shows this step: "Step 2 of 4" above the step's name.
+const atStep = (page, where, name) =>
+  page
+    .locator('.wizard-head')
+    .filter({ hasText: where })
+    .filter({ has: page.locator('.wizard-step-heading', { hasText: name }) })
+    .waitFor();
 // As the demo script says: Home -> Review now -> "Skip: next invoice" until the title names it.
 const reviewBySkipping = async (page, number) => {
   if (!(await page.locator('.simple-home h1').count())) await page.getByRole('button', { name: '← Back to my tasks' }).click();
   await page.locator('.simple-card-invoices').getByRole('button', { name: 'Review now' }).click();
   for (let skips = 0; skips < 12; skips += 1) {
-    await page.getByText('Step 1 of 4: What the agent found').waitFor();
+    await atStep(page, 'Step 1 of 4', 'What the agent found');
     const title = await page.locator('.wizard-title').textContent();
     if (title.includes(number)) return skips;
     await page.getByRole('button', { name: /^Skip: next invoice/ }).click();
@@ -73,22 +80,22 @@ const reviewBySkipping = async (page, number) => {
 const rita = await signIn('rita@demo.example');
 await shot(rita, 'reviewer-home');
 await rita.getByRole('button', { name: 'Add an invoice' }).click();
-await rita.getByText('Step 1 of 3: Choose an invoice').waitFor();
+await atStep(rita, 'Step 1 of 3', 'Choose an invoice');
 await shot(rita, 'add-choose');
 await rita.locator('.simple-sample', { hasText: 'Bills for more than was delivered' }).click();
 await rita.getByRole('button', { name: 'See the result' }).waitFor({ timeout: 90000 });
 await shot(rita, 'add-agent-checks');
 await rita.getByRole('button', { name: 'See the result' }).click();
-await rita.getByText('Step 3 of 3: The result').waitFor();
+await atStep(rita, 'Step 3 of 3', 'The result');
 console.log('add result:', await rita.locator('.simple-result-sentence').textContent());
 await shot(rita, 'add-result');
 await rita.getByRole('button', { name: 'Review now' }).click();
-await rita.getByText('Step 1 of 4: What the agent found').waitFor();
+await atStep(rita, 'Step 1 of 4', 'What the agent found');
 console.log('review title:', await rita.locator('.wizard-title').textContent());
 console.log('review sentence:', await rita.locator('.review-sentence').textContent());
 await shot(rita, 'review-scp-found');
 await rita.getByRole('button', { name: 'Decide' }).click();
-await rita.getByText('Step 2 of 4: Decide').waitFor();
+await atStep(rita, 'Step 2 of 4', 'Decide');
 console.log('reviewer options (SCP-7731):', (await rita.locator('.review-option strong').allTextContents()).join(' | '));
 await rita.getByRole('radio', { name: /Ask the supplier/ }).check();
 await rita.getByRole('button', { name: 'Draft query to supplier' }).click();
@@ -109,7 +116,7 @@ await rita.getByRole('button', { name: 'Add a note' }).click();
 await rita.fill('#review-note', 'On hold: asking the supplier to confirm the chair price.');
 await shot(rita, 'review-hos-note');
 await rita.getByRole('button', { name: /Confirm: Put on hold/ }).click();
-await rita.getByText('Step 4 of 4: Done').waitFor();
+await atStep(rita, 'Step 4 of 4', 'Done');
 console.log('hold done:', (await rita.locator('.review-done').innerText()).replace(/\n+/g, ' '));
 await shot(rita, 'review-hos-done');
 
@@ -132,7 +139,7 @@ await shot(priya, 'review-bg-decide-approve');
 await priya.getByRole('button', { name: 'Add a note' }).click();
 await shot(priya, 'review-bg-note');
 await priya.getByRole('button', { name: /Confirm: Approve/ }).click();
-await priya.getByText('Step 4 of 4: Done').waitFor();
+await atStep(priya, 'Step 4 of 4', 'Done');
 console.log('approve done:', (await priya.locator('.review-done').innerText()).replace(/\n+/g, ' '));
 await shot(priya, 'review-bg-done');
 

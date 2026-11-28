@@ -82,7 +82,12 @@ test('wizard: the steps named with the current one marked, "Step 2 of 4", Back a
   assert.match(html, /<button type="button" class="link wizard-exit">← Back to my tasks<\/button>/);
   assert.match(html, /<ol class="wizard-progress" aria-label="Step 2 of 4">/);
   assert.match(html, /<li class="wizard-step wizard-done">.*What the agent found.*<li class="wizard-step wizard-current" aria-current="step">.*Decide/);
-  assert.match(html, /Step 2 of 4: Decide/);
+  assert.match(html, /<aside class="wizard-rail"><h1 class="wizard-title">Review SCP-7731<\/h1><ol class="wizard-progress"/, 'the title and the steps in the panel on the left');
+  assert.match(html, /<p class="wizard-where">Step 2 of 4<\/p><h2 class="wizard-step-heading">Decide<\/h2>/);
+  const hinted = render(Wizard, { title: 'T', steps: steps.map((s) => ({ ...s, hint: `About ${s.title}` })), step: 2, children: null });
+  assert.match(hinted, /<span class="wizard-step-title">What the agent found<\/span><span class="wizard-step-hint">About What the agent found<\/span>/, 'each step has its line');
+  assert.match(hinted, /<h2 class="wizard-step-heading">Decide<\/h2><p class="wizard-step-sub">About Decide<\/p>/);
+  assert.doesNotMatch(html, /wizard-step-hint|wizard-step-sub/, 'no empty lines when a step has none');
   assert.match(html, /<p>Body<\/p>/);
   assert.match(html, />Back<\/button><button type="button" class="btn btn-primary wizard-btn">Continue<\/button>/);
   const first = render(Wizard, { title: 'T', steps, step: 1, children: null });

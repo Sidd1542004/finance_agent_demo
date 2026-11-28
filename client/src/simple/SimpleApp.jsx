@@ -57,7 +57,7 @@ export default function SimpleApp({ user, onError, onOpenFull }) {
 
   return (
     <div className="layout simple">
-      <main className="main simple-main">
+      <main className={`main simple-main${route.screen === 'home' ? '' : ' simple-main-wizard'}`}>
         {route.screen === 'review' ? (
           <ReviewWizard key={route.id} route={route} go={go} user={user} onError={onError} onExit={home} onOpenFull={onOpenFull} />
         ) : route.screen === 'add' ? (

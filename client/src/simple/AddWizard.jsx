@@ -8,9 +8,9 @@ import { money } from '../format.js';
 // the result. The invoice is added through the existing endpoint (POST
 // /api/invoices, reviewer role, CSRF); nothing here decides anything.
 const STEPS = [
-  { key: 'choose', title: 'Choose an invoice' },
-  { key: 'check', title: 'The agent checks it' },
-  { key: 'result', title: 'The result' },
+  { key: 'choose', title: 'Choose an invoice', hint: 'Upload a file or pick a sample' },
+  { key: 'check', title: 'The agent checks it', hint: 'Its steps, as it records them' },
+  { key: 'result', title: 'The result', hint: 'What it found, in one sentence' },
 ];
 const REVEAL_MS = 350; // the recorded stages are shown one after another
 
