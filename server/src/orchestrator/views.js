@@ -488,6 +488,11 @@ export function reportDetail(r) {
 // ----- suppliers and reference data -----
 
 /** listSuppliers(actor): already masked (or hidden from reviewers) by the service. */
+/** Open queries to suppliers (SupplierDispute): which invoice and where it stands; never the email. */
+export const supplierQueryList = (items) => ({
+  items: items.map((q) => ({ id: oid(q._id), invoiceId: oid(q.invoiceId), status: word(q.status), sentAt: when(q.sentAt), createdAt: when(q.createdAt) })),
+});
+
 export const supplierList = (items, viewer) => ({
   items: items.map((s) => ({
     abn: abn(s.abn),

@@ -26,7 +26,14 @@ const admin = await t.signIn('admin');
 
 const checkpointsOf = (runId) => mongoose.connection.db.collection(CHECKPOINT_COLLECTIONS.checkpoints).countDocuments({ thread_id: runId });
 /** The part of a run that must not depend on how it was split: the result and each step's node and words. */
-const outcome = (run) => ({ status: run.status, result: run.result, steps: run.steps.map((s) => [s.node, s.summary]), tools: run.toolCalls.map((c) => [c.tool, c.ok]) });
+const outcome = (run) => ({
+  status: run.status,
+  result: run.result,
+  steps: run.steps.map((s) => [s.node, s.summary]),
+  tools: run.toolCalls.map((c) => [c.tool, c.ok]),
+  proposals: run.proposals.map((p) => [p.id, p.kind, p.invoiceId, p.status, p.why.text]),
+  pending: run.pending?.id ?? null,
+});
 const withRunSeconds = async (seconds, fn) => {
   const before = config.orchestrator.runSeconds;
   config.orchestrator.runSeconds = seconds;
@@ -53,23 +60,25 @@ async function finishByContinuing(c, run) {
 
 let oneRequest;
 
-test('a run in one request: the reviewer’s queue gathered with the read tools, step by step, recorded and audited', async () => {
+test('a run in one request: the reviewer’s queue gathered with the read tools, step by step, up to the first proposal; recorded and audited', async () => {
   const res = await withRunSeconds(120, () => start(reviewer));
   assert.equal(res.status, 200, JSON.stringify(res.data));
   oneRequest = res.data;
-  assert.equal(oneRequest.status, 'completed');
+  assert.equal(oneRequest.status, 'waiting_for_person', 'stops at the first proposal for a person');
   assert.equal(oneRequest.label, 'Prepare my decisions');
   assert.equal(oneRequest.startedBy.name, 'Rita Reviewer');
-  assert.ok(oneRequest.result.decisions > 0, JSON.stringify(oneRequest.result));
+  assert.ok(oneRequest.proposals.length > 0, JSON.stringify(oneRequest.steps));
   assert.equal(oneRequest.steps[0].node, 'gather_queue');
-  assert.equal(oneRequest.steps.at(-1).node, 'summarize');
+  assert.deepEqual(
+    oneRequest.steps.slice(-2).map((s) => s.node),
+    ['propose', 'explain'],
+  );
   assert.ok(oneRequest.toolCalls.length <= oneRequest.limits.toolCalls);
   assert.deepEqual(oneRequest.limits, { proposals: 10, modelCalls: 3, toolCalls: 30 });
   const actions = (await AuditEvent.find({ subjectKind: 'orchestrator', subjectId: oneRequest.id }).sort({ at: 1, _id: 1 }).lean()).map((e) => e.action);
   assert.equal(actions[0], 'run_started');
-  assert.equal(actions.at(-1), 'run_completed');
   assert.equal(actions.filter((a) => a === 'tool_called').length, oneRequest.toolCalls.length);
-  assert.equal(await checkpointsOf(oneRequest.id), 0, 'a finished run keeps no checkpoints');
+  assert.ok((await checkpointsOf(oneRequest.id)) > 0, 'a run waiting for a person keeps its place');
 });
 
 test('the same run split across many requests (one step each) gives the same result', async () => {
@@ -118,7 +127,7 @@ test('only signed-in people start runs, for goals their role allows; only the st
   const refused = await start(payer);
   assert.equal(refused.status, 403);
   await assert.rejects(startRun(systemActor({ id: 'system:test', name: 'A script', roles: ['admin'] }), 'prepare_decisions'), (err) => err.status === 403);
-  assert.equal((await withRunSeconds(120, () => start(approver))).data.status, 'completed', 'approvers too');
+  assert.ok(['waiting_for_person', 'completed'].includes((await withRunSeconds(120, () => start(approver))).data.status), 'approvers too');
 
   const mine = await withRunSeconds(0, () => start(reviewer));
   const id = mine.data.id;
@@ -150,6 +159,10 @@ test('the checkpoint collections, their TTL for abandoned runs, and Reset', asyn
     assert.deepEqual([ttl?.key, ttl?.expireAfterSeconds], [{ upserted_at: 1 }, CHECKPOINT_TTL_SECONDS], c);
   }
   assert.ok(DEMO_DATA_MODELS.includes(OrchestratorRun));
+  // A run that ends keeps no checkpoints (the demo month has no approved invoice left to schedule).
+  const ended = await withRunSeconds(120, () => start(payer, 'prepare_payment_run'));
+  assert.equal(ended.data.status, 'completed', JSON.stringify(ended.data.steps));
+  assert.equal(await checkpointsOf(ended.data.id), 0, 'a finished run keeps no checkpoints');
   const left = await withRunSeconds(0, () => start(reviewer));
   assert.ok((await checkpointsOf(left.data.id)) > 0);
   await resetEverything();

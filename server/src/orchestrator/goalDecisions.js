@@ -1,37 +1,21 @@
 // The goal "Prepare my decisions" (docs/agentic-analysis.md §10.2): for the
-// person who started the run, the invoices waiting for a decision they may take.
+// person who started the run, the invoices waiting for a decision they may take,
+// and a proposal for each one a rule fits.
 //
-//   gather_queue -> gather_invoice (one invoice per step, until the queue is done) -> summarize
+//   gather_queue -> gather_invoice (one invoice per step) -> propose -> explain
+//     -> await_person -> act -> verify -> ... -> summarize        (decisionNodes.js)
 //
-// Every node reads through the Phase 1 tools as that person (roles, masking and
-// the tool audit entry apply), one node per step, so a run can stop between any
-// two steps and go on in a later request from its checkpoint (runs.js).
+// Every read goes through the Phase 1 tools as the person driving the request
+// (roles, masking and the tool audit entry apply). Proposals are built by code
+// (proposals.js); the model only writes the reasons (reasons.js).
 
 import { StateGraph, START, END } from '@langchain/langgraph';
-import { RunState, useTool, seenNow } from './graphState.js';
+import { effectiveRoles } from '../auth/roles.js';
+import { RunState, useTool, seenNow, step, runtimeOf } from './graphState.js';
+import { invoiceFacts, isMine, decisionProposalsFor, orderProposals } from './proposals.js';
+import { withDecisionNodes } from './decisionNodes.js';
 
-// The decisions a person makes on an invoice waiting for one (the same list as Simple mode's tasks).
-export const DECISIONS = Object.freeze(['approve', 'approve_received', 'reject', 'hold', 'request_correction', 'edit_fields', 'link_po', 'rerun', 'clear_duplicate']);
 const QUEUE_LIMIT = 50;
-
-const text = (v) => (v && typeof v === 'object' ? (v.untrusted_text ?? null) : (v ?? null));
-
-/** The compact facts kept for one invoice (no invoice text, no bank details). */
-export function invoiceFacts(d) {
-  return {
-    id: d.id,
-    invoiceNumber: d.invoiceNumber ?? null,
-    supplier: text(d.supplier),
-    total: d.total ?? null,
-    currency: d.currency ?? null,
-    status: d.status ?? null,
-    dueDate: d.dueDate ?? null,
-    failedChecks: (d.checks || []).filter((c) => c.status === 'fail' || (c.status === 'unverified' && c.blocking)).map((c) => c.id),
-    actions: (d.actions || []).filter((a) => a.enabled && a.permitted && DECISIONS.includes(a.id)).map((a) => a.id),
-  };
-}
-
-const step = (node, summary, started) => ({ node, summary, ms: Date.now() - started });
 
 async function gatherQueue(state, config) {
   const started = Date.now();
@@ -59,7 +43,7 @@ async function gatherInvoice(state, config) {
   const r = await useTool(state, config, 'get_invoice', { invoiceId: id });
   if (!r.ok && r.limit) return { stopped: 'tool_limit', steps: [step('gather_invoice', 'Stopped: the run reached its limit of tool calls.', started)] };
   const facts = r.ok ? invoiceFacts(r.result) : null;
-  const mine = facts && facts.actions.length > 0;
+  const mine = facts && isMine(facts);
   return {
     cursor: state.cursor + 1,
     toolCalls: [r.record],
@@ -79,30 +63,39 @@ async function gatherInvoice(state, config) {
   };
 }
 
-function summarize(state) {
+/** Code, not the model: a proposal per invoice a rule fits; ids only from this run's tool results. */
+function propose(state, config) {
   const started = Date.now();
-  const n = state.items.length;
-  const summary = {
-    decisions: n,
-    invoices: state.items.map((i) => i.id),
-    stoppedEarly: state.stopped,
-    text:
-      (n === 0 ? 'Nothing is waiting for your decision.' : `${n} invoice${n === 1 ? ' is' : 's are'} waiting for your decision.`) +
-      (state.stopped === 'tool_limit' ? ' The run stopped at its limit of tool calls, so some invoices were not looked at.' : ''),
+  const { limits, starterRoles } = runtimeOf(config);
+  const seen = new Set(state.seen);
+  const list = state.items.filter((f) => seen.has(f.id)).flatMap(decisionProposalsFor);
+  const { proposals, cut } = orderProposals(list, effectiveRoles(starterRoles), limits.proposals);
+  const left = state.items.length - new Set(proposals.map((p) => p.invoiceId)).size;
+  return {
+    proposals,
+    at: 0,
+    ...(cut ? { stopped: 'proposal_limit' } : {}),
+    steps: [
+      step(
+        'propose',
+        `${proposals.length} proposal${proposals.length === 1 ? '' : 's'}${left > 0 ? `; ${left} invoice${left === 1 ? '' : 's'} left for you to look at` : ''}.`,
+        started,
+      ),
+    ],
   };
-  return { summary, steps: [step('summarize', summary.text, started)] };
 }
 
-const afterInvoice = (state) => (state.stopped || state.cursor >= state.queue.length ? 'summarize' : 'gather_invoice');
+const afterQueue = (s) => (s.stopped || s.queue.length === 0 ? 'propose' : 'gather_invoice');
+const afterInvoice = (s) => (s.stopped || s.cursor >= s.queue.length ? 'propose' : 'gather_invoice');
 
 /** The graph, not yet compiled (runs.js compiles it with the checkpointer). */
 export function decisionsGraph() {
-  return new StateGraph(RunState)
+  const g = new StateGraph(RunState)
     .addNode('gather_queue', gatherQueue)
     .addNode('gather_invoice', gatherInvoice)
-    .addNode('summarize', summarize)
+    .addNode('propose', propose)
     .addEdge(START, 'gather_queue')
-    .addConditionalEdges('gather_queue', (s) => (s.stopped || s.queue.length === 0 ? 'summarize' : 'gather_invoice'), ['gather_invoice', 'summarize'])
-    .addConditionalEdges('gather_invoice', afterInvoice, ['gather_invoice', 'summarize'])
-    .addEdge('summarize', END);
+    .addConditionalEdges('gather_queue', afterQueue, ['gather_invoice', 'propose'])
+    .addConditionalEdges('gather_invoice', afterInvoice, ['gather_invoice', 'propose']);
+  return withDecisionNodes(g).addEdge('summarize', END);
 }

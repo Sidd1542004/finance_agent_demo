@@ -12,6 +12,7 @@
 // loaded on first use, so other endpoints' cold starts do not evaluate it.
 
 import { actorOf } from '../auth/middleware.js';
+import { hasRole } from '../auth/roles.js';
 import { config } from '../config.js';
 import { inRequestDeadline, withDeadline } from '../llm/deadline.js';
 import { HttpError } from '../services/runs.js';
@@ -74,6 +75,22 @@ function registerRunRoutes(api, { work }) {
   api.post(
     '/orchestrator/runs/:id/cancel',
     handle((runs, actor, req) => runs.cancelRun(actor, req.params.id)),
+  );
+  // A person answers the proposal waiting in a run: { decision: approve | reject, note }.
+  // The route checks the proposal's role here; the service checks it again.
+  api.post(
+    '/orchestrator/runs/:id/proposals/:proposalId',
+    work,
+    handle(async (runs, actor, req) => {
+      const roles = await runs.proposalRoles(req.params.id, req.params.proposalId);
+      if (roles && !hasRole(req.user, ...roles)) throw new HttpError(403, `This needs the ${roles.join(' or ')} role.`);
+      return runs.decideProposal(actor, req.params.id, req.params.proposalId, { decision: req.body?.decision, note: req.body?.note });
+    }),
+  );
+  // Proposals from anyone's runs waiting now for a decision this person may take.
+  api.get(
+    '/orchestrator/proposals',
+    handle((runs, actor) => runs.waitingForMe(actor)),
   );
 }
 

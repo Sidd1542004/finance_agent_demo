@@ -26,7 +26,7 @@
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
-import { ROLES, SimBankAccount } from '../models/index.js';
+import { ROLES, SimBankAccount, SupplierDispute } from '../models/index.js';
 import { ACCOUNT_ID } from '../bank/simBank.js';
 import {
   listInvoices,
@@ -72,6 +72,7 @@ import {
   reportList,
   reportDetail,
   supplierList,
+  supplierQueryList,
   simBankAccount,
   ingestionStatus,
 } from './views.js';
@@ -193,6 +194,10 @@ const LIST = [
     description: 'One month-end report: the figures, what is still open, and the commentary.',
     input: z.strictObject({ reportId: recordId }),
     run: async (actor, a) => reportDetail(await getReportDetail(a.reportId)),
+  }),
+  tool('list_supplier_queries', {
+    description: 'Open queries to suppliers about an invoice (drafted or sent, not yet resolved): which invoice and where it stands. No email text.',
+    run: async () => supplierQueryList(await SupplierDispute.find({ open: true }).select('invoiceId status sentAt createdAt').sort({ createdAt: -1 }).limit(100).lean()),
   }),
   tool('list_suppliers', {
     description: 'Suppliers: ABN, name, whether their bank details are verified. Bank details masked for payers, approvers and administrators; none for reviewers.',

@@ -20,7 +20,7 @@ import { remainingToPay, bankAmountProblem } from '../agent/finance/paymentRules
 
 export const PAYMENT_METHODS = ['EFT', 'BPAY', 'Card', 'Cheque', 'Other'];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const CHANGED = 'This invoice changed while you were deciding. Reload it and try again.';
+export const CHANGED = 'This invoice changed while you were deciding. Reload it and try again.';
 
 /**
  * `bank` (optional): { calendar, methods, currencies }. When given, payments by
@@ -30,6 +30,9 @@ const CHANGED = 'This invoice changed while you were deciding. Reload it and try
  * confirms them. Without it (the earlier behaviour, and Cheque/Other always),
  * a payment is a record that a person completes with Record payment.
  */
+// The agent run that proposed an action (orchestrator/runs.js). A symbol: no request body can carry one.
+export const PROPOSED_BY = Symbol('proposed by orchestrator run');
+
 export function createInvoiceActions({ store, policy, rerun, now = () => new Date(), bank = null }) {
   const bankRouted = (method) => Boolean(bank) && bank.methods.includes(method);
 
@@ -98,7 +101,13 @@ export function createInvoiceActions({ store, policy, rerun, now = () => new Dat
     const from = invoice.status;
     const cur = invoice.extracted?.currency || 'AUD';
     const m = (n) => fmtMoney(n, cur);
-    const ev = (to, extra = {}) => ({ actor: who, ...idOf, action: actionId, from, to: to ?? from, reason: note || null, ...extra });
+    // An action a person approved from an agent run's proposal says so (orchestrator/runs.js sets it; a request body cannot).
+    const run = typeof input[PROPOSED_BY] === 'string' && /^run_[A-Za-z0-9_-]{8,40}$/.test(input[PROPOSED_BY]) ? input[PROPOSED_BY] : null;
+    const ev = (to, extra = {}) => {
+      const e = { actor: who, ...idOf, action: actionId, from, to: to ?? from, reason: note || null, ...extra };
+      if (run) e.detail = [e.detail, `Proposed by orchestrator run ${run}.`].filter(Boolean).join(' ');
+      return e;
+    };
     const claim = async (to, set = {}, extra = {}) => {
       const updated = await store.claimInvoice(invoice.id, from, { status: to, ...set }, ev(to, extra));
       if (!updated) throw new ActionError(409, CHANGED);

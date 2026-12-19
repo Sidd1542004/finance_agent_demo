@@ -1,8 +1,9 @@
 // What every agent-run graph keeps in its state (and so in its checkpoints):
-// record ids and compact facts from the tools, never invoice text, email bodies,
-// bank details or the person's session. The runtime things a node needs (the
-// tool context, which holds the signed-in person) are not in the state: runs.js
-// gives them to the nodes for the length of one request (runtimeOf).
+// record ids, compact facts from the tools and the proposals; never invoice
+// text, email bodies, bank details or the person's session. The runtime things a
+// node needs (the tool context, which holds the signed-in person, and that
+// person's answer to a proposal) are not in the state: runs.js gives them to the
+// nodes for the length of one request (runtimeOf).
 
 import { Annotation } from '@langchain/langgraph';
 import { callTool } from './tools.js';
@@ -24,6 +25,14 @@ export const RunState = Annotation.Root({
   queue: last(() => []),
   cursor: last(() => 0),
   items: append(),
+  // Facts gathered once for the whole run (suppliers' bank status, open supplier queries).
+  context: last(() => ({})),
+  // The proposals, the one being decided (index), and the person's answer to it.
+  proposals: last(() => []),
+  at: last(() => 0),
+  answer: last(() => null),
+  // Did act do anything in this request (false: not the answering person's request; asked again)?
+  acted: last(() => false),
   // Why the run stopped early, if a limit stopped it.
   stopped: last(() => null),
   summary: last(() => null),
@@ -39,14 +48,18 @@ export function clearRuntime(runId) {
   runtimes.delete(String(runId));
 }
 
-/** A node's runtime: { ctx, limits }, from the run id in its config. */
+/**
+ * A node's runtime: { ctx, actor, limits, runId, model, resume? }, from the run id
+ * in its config. `resume` is set only in the request of the person answering a
+ * proposal: { proposalId, decision, note }.
+ */
 export function runtimeOf(config) {
   const r = runtimes.get(String(config?.configurable?.thread_id ?? ''));
   if (!r) throw new Error('This run is not being worked on in this request.');
   return r;
 }
 
-/** Call a tool for a node, within the run's tool-call limit. Returns { ok, result?, status?, record }. */
+/** Call a tool for a node, within the run's tool-call limit. Returns { ok, result?, status?, limit?, record }. */
 export async function useTool(state, config, name, args) {
   const { ctx, limits } = runtimeOf(config);
   if (state.toolCalls.length >= limits.toolCalls) return { ok: false, limit: true, record: null };
@@ -62,3 +75,9 @@ export async function useTool(state, config, name, args) {
 
 /** The ids the run's tools have returned so far in this request. */
 export const seenNow = (config) => runtimeOf(config).ctx.seenIds();
+
+/** A step record for a node. */
+export const step = (node, summary, started) => ({ node, summary, ms: Date.now() - started });
+
+/** Plain text from a tool view's field (outside text is wrapped as { untrusted_text }). */
+export const plain = (v) => (v && typeof v === 'object' ? (v.untrusted_text ?? null) : (v ?? null));
