@@ -131,6 +131,14 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
     }
   };
 
+  // Opened from the dashboard's "Check the mailbox": start the check once the mailboxes are known.
+  const autoCheck = useRef(route.source === 'mailbox');
+  useEffect(() => {
+    if (!autoCheck.current || mailboxes === null || working || step !== 1) return;
+    autoCheck.current = false;
+    if (mailboxes.length) checkMailbox();
+  });
+
   const invoice = detail?.invoice || null;
   const rows = stageRows(detail?.run?.steps || [], shown);
   const finished = (Boolean(detail) || Boolean(mail)) && shown >= 6;

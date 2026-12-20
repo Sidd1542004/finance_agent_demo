@@ -138,3 +138,83 @@ test('the figures stay on the busiest 30 days: adding one invoice today does not
   assert.equal(after.checked, before.checked);
   assert.equal(after.to, before.to);
 });
+
+// ----- the dashboard (Simple mode's "Command centre") -----
+
+const { getPayables } = await import('../src/services/invoices.js');
+const { BankStatement } = await import('../src/models/index.js');
+const problemIds = (inv) =>
+  new Set(
+    (inv.checks || [])
+      .filter((c) => c.status === 'fail' || (c.status === 'unverified' && c.blocking))
+      .map((c) => (c.status === 'unverified' && c.id === 'quantity_match' ? 'delivery_slip' : c.id)),
+  );
+
+test('dashboard: the decisions table lists exactly the invoices this person may act on, in the queue’s order', async () => {
+  for (const key of ['reviewer', 'approver', 'payer', 'admin']) {
+    const d = await tasksOf(key);
+    assert.deepEqual(
+      d.dashboard.decisions.map((r) => r.id),
+      d.tasks.invoices.ids,
+      key,
+    );
+    assert.equal(d.dashboard.waiting.count, d.tasks.invoices.count, key);
+    assert.equal(d.dashboard.waiting.ready + d.dashboard.waiting.needLook, d.dashboard.waiting.count, key);
+    for (const row of d.dashboard.decisions) {
+      const inv = await Invoice.findById(row.id).lean();
+      assert.equal(row.invoiceNumber, inv.extracted?.invoiceNumber ?? null);
+      assert.equal(row.amount, inv.extracted?.total ?? null);
+      const clean = problemIds(inv).size === 0 && !['on_hold', 'received'].includes(inv.status);
+      assert.equal(row.found.tone === 'ready', clean, `${key} ${row.invoiceNumber}: ${JSON.stringify(row.found)}`);
+    }
+  }
+  assert.deepEqual((await tasksOf('payer')).dashboard.decisions, [], 'a payer decides no invoice');
+  const cps = (await tasksOf('approver')).dashboard.decisions.find((r) => r.invoiceNumber === 'CPS-0388');
+  assert.deepEqual([cps.found.label, cps.found.tone], ['Unknown supplier, invalid ABN', 'suspicious']);
+});
+
+test('dashboard: overdue, problems caught, hours saved and invoices checked match the records', async () => {
+  const p = await getPayables();
+  for (const key of ['reviewer', 'approver', 'payer', 'admin']) {
+    const { dashboard: d, month } = await tasksOf(key);
+    const overdue = p.overdue.filter((r) => r.currency === 'AUD');
+    assert.equal(d.overdue.count, p.overdue.length, key);
+    assert.equal(d.overdue.amount, Math.round(overdue.reduce((s, r) => s + r.amount, 0) * 100) / 100, key);
+    assert.equal(d.overdue.oldestDue, p.overdue.map((r) => r.dueDate).sort()[0] || null, key);
+    // Problems caught: distinct invoices in the month's window with a problem the agent reports.
+    const inWindow = (await Invoice.find().lean()).filter((i) => {
+      const at = new Date(i.createdAt).toISOString().slice(0, 10);
+      return at > month.from && at <= month.to;
+    });
+    const reported = inWindow.filter((i) => [...problemIds(i)].some((id) => !['match_score', 'reader_confidence'].includes(id)));
+    assert.equal(d.problems.invoices, reported.length, key);
+    assert.equal(d.problems.value, Math.round(reported.reduce((s, i) => s + (i.extracted?.total || 0), 0) * 100) / 100, key);
+    assert.deepEqual(d.problems.byType, month.problems);
+    assert.equal(d.handled.checked, month.checked);
+    assert.equal(d.handled.hoursSavedEstimate, Math.round((month.checked * 6) / 6) / 10);
+    assert.equal(d.handled.minutesPerInvoice, 6);
+  }
+});
+
+test('dashboard: bank lines and payments due in 7 days for payers, approvers and administrators only', async () => {
+  assert.equal((await tasksOf('reviewer')).dashboard.bank, null);
+  assert.equal((await tasksOf('reviewer')).dashboard.payments7, null);
+  const p = await getPayables();
+  const due7 = [...p.overdue, ...p.dueSoon].filter(
+    (r) => ['approved', 'payment_pending', 'payment_processing', 'payment_failed'].includes(r.status) && r.dueDate && r.daysUntil <= 7,
+  );
+  const open = (await BankStatement.find().lean()).reduce((n, s) => n + s.lines.filter((l) => ['suggested', 'exception', 'unmatched'].includes(l.status)).length, 0);
+  for (const key of ['payer', 'approver', 'admin']) {
+    const d = (await tasksOf(key)).dashboard;
+    assert.equal(d.bank.unmatched, open, key);
+    assert.equal(d.payments7.count, due7.length, key);
+    assert.equal(d.payments7.total, Math.round(due7.reduce((s, r) => s + (r.currency === 'AUD' ? r.amount : 0), 0) * 100) / 100, key);
+    assert.deepEqual(d.payments7.items.map((i) => i.id).sort(), due7.map((r) => String(r.id)).sort(), key);
+  }
+  // A statement with lines to match: counted for the payer.
+  const res = await as.payer.post('/api/statements', { sampleId: 'october' });
+  if (res.status === 200 || res.status === 201) {
+    const again = (await BankStatement.find().lean()).reduce((n, s) => n + s.lines.filter((l) => ['suggested', 'exception', 'unmatched'].includes(l.status)).length, 0);
+    assert.equal((await tasksOf('payer')).dashboard.bank.unmatched, again);
+  }
+});

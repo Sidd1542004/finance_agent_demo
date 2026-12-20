@@ -110,6 +110,14 @@ async function connect() {
 }
 await connect();
 
+// The built dashboard on the same port, as server/src/index.js serves it (npm run build --prefix client first).
+const dist = path.resolve(ROOT, '..', 'client', 'dist');
+if (fs.existsSync(path.join(dist, 'index.html'))) {
+  const { default: express } = await import(S + 'node_modules/express/index.js');
+  app.use(express.static(dist));
+  app.get('*', (req, res) => res.sendFile(path.join(dist, 'index.html')));
+}
+
 app.listen(config.port, () => console.log(`API with a simulated Gmail mailbox (${ACCOUNT}) on http://localhost:${config.port}`));
 
 const control = http.createServer((req, res) => {

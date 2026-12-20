@@ -29,16 +29,21 @@ may show no problems at all. The steps are the same.
 **Say:** "Every invoice is checked by the agent before a person sees it. Each person only gets
 what needs them today. Here are three of them: a reviewer, an approver and a payer."
 
-### 1:00 to 2:30: Home (Rita)
+### 1:00 to 2:30: the dashboard (Rita)
 
 Point at, top to bottom:
 
-- **The briefing line.** "How much is overdue, how much cash is needed in the next 7 days, and how
-  much is still waiting for a decision. The figures come from the system, not the AI."
-- **The cards.** "One card per kind of work, with the count. Rita has 7 invoices to decide."
-- **Handled by the agent.** "What the agent did in the busiest month: invoices checked, the problems
-  it caught by type and their value. The hours saved are an estimate at 6 minutes per invoice, and
-  it says so."
+- **The navigation.** "Only what Rita's role uses: the dashboard and invoices. Sam the payer sees
+  Payments and Reconciliation instead."
+- **The briefing line and the four figures.** "Overdue, with the oldest due date; the decisions
+  waiting for her, ready or needing a look; the problems the checks caught before anything was paid,
+  and their value; and what the agent handled this month. The hours saved are an estimate at 6
+  minutes per invoice, and it says so. Every figure comes from the records, not the AI."
+- **Decisions waiting for you.** "Only the invoices Rita may act on, in the order to do them, with
+  what the agent found: green is nothing found, amber needs a check, red may not be a genuine
+  invoice."
+- **On the right.** "The problems caught, by value; and for payers and approvers, the bank statement
+  and the payments due in the next 7 days."
 - **Simple / Full view** (top bar). "Everything that was there before is still one click away. The
   choice is remembered for each person."
 
@@ -69,8 +74,8 @@ Point at, top to bottom:
 
 ### 7:00 to 8:30: put HOS-10517 on hold (Rita)
 
-1. On Home, click **Review now**, then **Skip: next invoice** until the title reads **Review
-   HOS-10517 from …** (four skips).
+1. On the dashboard, click **Review** on the HOS-10517 row (or **Review all in order**, then **Skip:
+   next invoice** four times).
    "The price is above the purchase order: the problem says so and the table shows both prices."
 2. **Decide → Put on hold → Add a note.** Type, for example, "Asking the supplier to confirm the
    chair price."
@@ -82,16 +87,16 @@ system's roles. The approver decides; the reviewer parks invoices that need more
 
 ### 8:30 to 10:15: approve BG-2026-0914 (Priya's window)
 
-1. Refresh Priya's Home. "She sees the query Rita sent: **Queries to suppliers, 1**."
-2. Click **Review now**, then **Skip** until the title reads **Review BG-2026-0914 from Bluegum IT
-   Services** (three skips). "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
+1. Refresh Priya's dashboard. "She sees the query Rita sent under **Also waiting for you**."
+2. Click **Review** on the BG-2026-0914 row (or **Review all in order**, then **Skip** three times). "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
 3. Click **Decide**. "Priya only gets Approve and Reject: the decisions an approver makes."
 4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
 5. "Done: approved, and a payer can now schedule the payment."
 
 ### 10:15 to 11:15: schedule the payment (Sam's window)
 
-1. Refresh Sam's Home. "It was All clear; now there is **1 payment to schedule**."
+1. Refresh Sam's dashboard. "No decisions for a payer; now **Payments to schedule** shows 1, and
+   the payment appears under **Payments in the next 7 days** once scheduled."
 2. Click **Open payments**. "The existing Payments screen opens. Simple mode didn't replace the
    payment rules, it just leads Sam to them."
 3. If there's time, schedule it on that screen (simulated bank).

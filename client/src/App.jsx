@@ -14,6 +14,7 @@ import AskView from './views/Ask.jsx';
 import Login from './views/Login.jsx';
 import SimpleApp from './simple/SimpleApp.jsx';
 import { viewInAddress, rememberedView, rememberView } from './simple/route.js';
+import { SimpleNav, roleLabel, initials } from './simple/dashboard.js';
 
 // The Finance Operations Agent's workflows. `admin`: shown to administrators only.
 const TABS = [
@@ -193,14 +194,30 @@ export default function App() {
   const noRole = Boolean(user) && !hasRole(user, ...Object.keys(ROLE_LABEL));
   const tabs = noRole ? [] : TABS.filter(([, , , role]) => !role || hasRole(user, role));
   const View = noRole ? NoRole : (tabs.find(([id]) => id === tab) || tabs[0])[2];
+  const simple = Boolean(user) && view === 'simple' && !noRole;
+  // Simple mode's navigation: the dashboard, or (until its Simple page exists) the screen in Full view.
+  const pickNav = (item) => {
+    if (item.screen === 'home') {
+      window.history.pushState(null, '', '?view=simple');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } else openFull({ tab: item.full });
+  };
 
   return (
-    <div className="app">
+    <div className={simple ? 'app app-simple' : 'app'}>
       <header className="topbar">
         <div className="topbar-row">
           <span className="brand-name">Finance Operations Agent</span>
+          {simple && <SimpleNav user={user} active="dashboard" onPick={pickNav} />}
           <div className="topbar-right">
-            {health && <span className={`reader reader-${health.reader.mode}`}>{health.reader.mode === 'groq' ? `AI on: ${health.reader.model}` : 'AI off: no Groq key set'}</span>}
+            {health && (
+              <span
+                className={`reader reader-${health.reader.mode}`}
+                title={health.reader.mode === 'groq' ? `AI reader: ${health.reader.model}` : 'No Groq key is set: the rules reader reads invoices.'}
+              >
+                {simple ? (health.reader.mode === 'groq' ? 'AI on' : 'AI off') : health.reader.mode === 'groq' ? `AI on: ${health.reader.model}` : 'AI off: no Groq key set'}
+              </span>
+            )}
             {summary?.readerFallback?.invoicesWaiting > 0 && (
               <span className="reader reader-rules" title={`Last at ${summary.readerFallback.lastAt} (${summary.readerFallback.lastCode})`}>
                 AI reader unavailable: {summary.readerFallback.invoicesWaiting} invoice{summary.readerFallback.invoicesWaiting === 1 ? '' : 's'} read by the rules reader
@@ -228,8 +245,13 @@ export default function App() {
             )}
             {user && (
               <span className="whoami">
+                {simple && (
+                  <span className="whoami-avatar" aria-hidden="true">
+                    {initials(user.name)}
+                  </span>
+                )}
                 <span className="whoami-name">{user.name}</span>
-                <span className="whoami-roles">{user.roles.map((r) => ROLE_LABEL[r] || r).join(', ') || 'No role yet'}</span>
+                <span className="whoami-roles">{simple ? roleLabel(user) : user.roles.map((r) => ROLE_LABEL[r] || r).join(', ') || 'No role yet'}</span>
                 <button className="btn btn-on-navy" onClick={signOut} disabled={Boolean(busy)}>
                   Sign out
                 </button>

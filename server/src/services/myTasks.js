@@ -99,12 +99,14 @@ export async function getMyTasks(actor) {
     tasks.bankChanges = task(changes.map((c) => c._id));
   }
 
-  return { tasks, briefing: await briefing(), month: await monthFigures(), generatedAt: new Date().toISOString() };
+  const payables = await getPayables();
+  const month = await monthFigures();
+  const dashboard = await dashboardFigures({ has, mine, payables, month });
+  return { tasks, briefing: briefing(payables), month, dashboard, generatedAt: new Date().toISOString() };
 }
 
 /** Overdue and the cash needed in the next 7 days, in one or two sentences. */
-async function briefing() {
-  const p = await getPayables();
+function briefing(p) {
   const overdueAmount = Math.round(p.overdue.reduce((s, r) => s + (r.currency === 'AUD' && Number.isFinite(r.amount) ? r.amount : 0), 0) * 100) / 100;
   const parts = [];
   parts.push(p.overdue.length ? `${money(overdueAmount)} is overdue across ${plural(p.overdue.length, 'invoice')}.` : 'Nothing is overdue.');
@@ -123,6 +125,115 @@ async function briefing() {
     awaitingDecisionDue7: p.cash.awaitingDecisionDue7,
     today: p.today,
   };
+}
+
+// ----- the dashboard (Simple mode's "Command centre") -----
+
+// What the agent found on one invoice, as a chip: ready (nothing found), check (a problem a
+// person should look at) or suspicious (it may not be a genuine invoice from a known supplier).
+const CHIPS = [
+  ['duplicate', 'Possible duplicate', 'suspicious'],
+  ['supplier_tax_id', 'Supplier ABN problem', 'suspicious'],
+  ['supplier_known', 'Unknown supplier', 'suspicious'],
+  ['quantity_match', 'Billed for more than delivered', 'check'],
+  ['price_match', 'Price above the order', 'check'],
+  ['delivery_slip', 'No delivery slip yet', 'check'],
+  ['tax_charged', 'GST charged wrongly', 'check'],
+  ['po_found', 'No purchase order', 'check'],
+  ['arithmetic', "Amounts don't add up", 'check'],
+  ['ai_reader_unavailable', 'Read by the rules reader', 'check'],
+  ['reader_confidence', 'Check how it was read', 'check'],
+  ['match_score', 'Match score below the threshold', 'check'],
+];
+
+/** The chip for one invoice: { label, tone, more } (more: how many other problems). */
+export function foundChip(inv) {
+  if (inv.status === 'received') return { label: 'Not read yet', tone: 'check', more: 0 };
+  const ids = new Set(
+    (inv.checks || [])
+      .filter((c) => c.status === 'fail' || (c.status === 'unverified' && c.blocking))
+      .map((c) => (c.status === 'unverified' && c.id === 'quantity_match' ? 'delivery_slip' : c.id)),
+  );
+  const found = CHIPS.filter(([id]) => ids.has(id));
+  if (ids.has('supplier_tax_id') && ids.has('supplier_known')) {
+    const rest = found.filter(([id]) => !['supplier_tax_id', 'supplier_known'].includes(id));
+    return { label: 'Unknown supplier, invalid ABN', tone: 'suspicious', more: rest.filter(([id]) => id !== 'match_score').length };
+  }
+  if (found.length) {
+    const [, label, tone] = found[0];
+    return { label, tone, more: found.slice(1).filter(([id]) => id !== 'match_score').length };
+  }
+  if (ids.size) return { label: 'A check needs a look', tone: 'check', more: ids.size - 1 };
+  if (inv.status === 'on_hold') return { label: 'On hold', tone: 'check', more: 0 };
+  return { label: 'Ready to approve', tone: 'ready', more: 0 };
+}
+
+const APPROVEDISH = ['approved', 'payment_pending', 'payment_processing', 'payment_failed'];
+const roundCents = (n) => Math.round(n * 100) / 100;
+const aud = (rows) => roundCents(rows.reduce((s, r) => s + (r.currency === 'AUD' && Number.isFinite(r.amount) ? r.amount : 0), 0));
+
+/**
+ * The figures and lists of the dashboard, from the same records and rules as the rest:
+ *   overdue     AUD overdue, how many invoices, the oldest due date
+ *   waiting     this person's invoices to decide: ready (nothing found) vs need a look
+ *   problems    the month's problems caught: distinct invoices and their value, by type
+ *   handled     invoices checked and the ESTIMATED hours saved (6 minutes each)
+ *   decisions   this person's invoices to decide, in the queue's order, with what the agent found
+ *   bank        unmatched bank statement lines (payers, approvers, administrators)
+ *   payments7   approved invoices due in the next 7 days, overdue ones included (payers, approvers, administrators)
+ */
+async function dashboardFigures({ has, mine, payables, month }) {
+  const decisions = mine.map((inv) => ({
+    id: String(inv._id),
+    invoiceNumber: inv.extracted?.invoiceNumber ?? null,
+    supplier: inv.extracted?.vendorName ?? null,
+    amount: inv.extracted?.total ?? null,
+    currency: inv.extracted?.currency || 'AUD',
+    dueDate: dueOf(inv) === '9999-12-31' ? null : dueOf(inv),
+    status: inv.status,
+    found: foundChip(inv),
+  }));
+  const ready = decisions.filter((d) => d.found.tone === 'ready').length;
+  const overdue = payables.overdue;
+  const out = {
+    overdue: {
+      amount: aud(overdue),
+      count: overdue.length,
+      oldestDue:
+        overdue
+          .map((r) => r.dueDate)
+          .filter(Boolean)
+          .sort()[0] || null,
+    },
+    waiting: { count: decisions.length, ready, needLook: decisions.length - ready },
+    problems: { invoices: month.problemTotal?.invoices || 0, value: month.problemTotal?.value || 0, byType: month.problems },
+    handled: { checked: month.checked, hoursSavedEstimate: month.hoursSavedEstimate, minutesPerInvoice: month.minutesPerInvoice, from: month.from, to: month.to },
+    decisions,
+    bank: null,
+    payments7: null,
+  };
+  if (has('payer', 'approver', 'admin')) {
+    const statements = await BankStatement.find({ 'lines.status': { $in: OPEN_LINE } })
+      .select('lines.status')
+      .lean();
+    out.bank = { unmatched: statements.reduce((n, s) => n + s.lines.filter((l) => OPEN_LINE.includes(l.status)).length, 0), statements: statements.length };
+    const due7 = [...payables.overdue, ...payables.dueSoon].filter((r) => APPROVEDISH.includes(r.status) && r.dueDate && r.daysUntil <= 7);
+    due7.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    out.payments7 = {
+      count: due7.length,
+      total: aud(due7),
+      items: due7.map((r) => ({
+        id: String(r.id),
+        invoiceNumber: r.invoiceNumber,
+        supplier: r.vendorName,
+        amount: r.amount,
+        currency: r.currency,
+        dueDate: r.dueDate,
+        status: r.status,
+      })),
+    };
+  }
+  return out;
 }
 
 // Plain words for the problems the agent catches (by check id; delivery_slip: a
@@ -162,14 +273,20 @@ export function busiestMonth(dates, now = Date.now()) {
 async function monthFigures() {
   const all = await Invoice.find().select('createdAt checks.id checks.status checks.blocking extracted.total extracted.currency').lean();
   const window = busiestMonth(all.map((d) => d.createdAt));
-  if (!window) return { from: null, to: null, checked: 0, problems: [], hoursSavedEstimate: 0, minutesPerInvoice: MINUTES_SAVED_PER_INVOICE };
+  if (!window)
+    return { from: null, to: null, checked: 0, problems: [], problemTotal: { invoices: 0, value: 0 }, hoursSavedEstimate: 0, minutesPerInvoice: MINUTES_SAVED_PER_INVOICE };
   const { from, to } = window;
   const inMonth = all.filter((d) => new Date(d.createdAt) > from && new Date(d.createdAt) <= to);
   const byType = new Map();
+  const caught = { invoices: 0, value: 0 }; // distinct invoices with at least one problem
   for (const d of inMonth) {
     const found = new Set(
       (d.checks || []).filter((c) => c.status === 'fail' || (c.status === 'unverified' && c.blocking)).map((c) => (c.status === 'unverified' ? 'delivery_slip' : c.id)),
     );
+    if ([...found].some((id) => PROBLEM[id] !== null)) {
+      caught.invoices += 1;
+      if ((d.extracted?.currency || 'AUD') === 'AUD' && Number.isFinite(d.extracted?.total)) caught.value = Math.round((caught.value + d.extracted.total) * 100) / 100;
+    }
     for (const id of found) {
       if (PROBLEM[id] === null) continue;
       const row = byType.get(id) || { id, label: PROBLEM[id] || id.replace(/_/g, ' '), invoices: 0, value: 0 };
@@ -184,6 +301,7 @@ async function monthFigures() {
     month: monthOf(to),
     checked: inMonth.length,
     problems: [...byType.values()].sort((a, b) => b.invoices - a.invoices || b.value - a.value),
+    problemTotal: caught,
     hoursSavedEstimate: Math.round((inMonth.length * MINUTES_SAVED_PER_INVOICE) / 6) / 10,
     minutesPerInvoice: MINUTES_SAVED_PER_INVOICE,
   };

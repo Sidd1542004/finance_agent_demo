@@ -186,6 +186,30 @@ To run it the way Vercel does, on one port: `npm run build --prefix client`, the
 month, a PDF upload, a bank statement and the month-end report against any deployment.
 It resets the data, so only use it on a demo.
 
+## Simple mode: the dashboard
+
+After sign-in everyone lands on Simple mode's dashboard ("Command centre"), built from
+`GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part):
+
+- **Navigation by role**: Dashboard for everyone; Invoices (reviewer, approver), Payments
+  (payer), Suppliers (approver, admin), Reconciliation (payer, approver), Reports (approver,
+  admin). Until their Simple pages exist, these open the existing screen in Full view.
+- **Four key figures**: overdue (amount, count, oldest due date); decisions waiting for you,
+  split into ready (the agent found nothing) and need a look; problems caught before payment
+  (distinct invoices and their value in the busiest 30 days of the last 90); and handled by
+  the agent (invoices checked, hours saved as an **estimate** at 6 minutes per invoice).
+- **Decisions waiting for you**: only the invoices this person may act on now (the
+  lifecycle's allowed actions and segregation of duties), in the queue's order, each with
+  what the agent found (green ready, amber needs a check, red suspicious) and **Review**,
+  which opens the review wizard; **Review all in order** walks the queue.
+- **On the right**: other tasks waiting (supplier emails, queries to suppliers, bank-detail
+  changes, payments to schedule), problems caught by value, and for payers, approvers and
+  administrators the unmatched bank statement lines and the approved payments due in the next
+  7 days (overdue ones included). **Check the mailbox** and **Add an invoice** for reviewers.
+
+Nothing on it decides anything: every action still goes through the existing endpoints.
+Screenshots per role at desktop and phone width: `docs/screenshots/`.
+
 ## Demo script
 
 Sign in as an administrator and press **Load demo month** first. It wipes everything and

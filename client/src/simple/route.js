@@ -1,6 +1,6 @@
 // Where Simple mode is, in the address bar: ?view=simple&screen=review&id=<invoice>&step=2.
 // Back and forward in the browser move between wizard steps; a reload stays put.
-// Only these four keys are used; other parameters in the address are left alone.
+// Only these keys are used (and source=mailbox for the add wizard); other parameters are left alone.
 
 export const SCREENS = ['home', 'add', 'review'];
 
@@ -12,18 +12,21 @@ export function parseRoute(search) {
   // A review needs an invoice; without one, home.
   const screen = asked === 'review' && !id ? 'home' : asked;
   const step = screen === 'home' ? 1 : Math.max(1, Math.min(9, Number.parseInt(q.get('step'), 10) || 1));
-  // The add wizard keeps the invoice it added (its result step survives a reload).
-  return { screen, id: screen === 'review' || screen === 'add' ? id : null, step };
+  // The add wizard keeps the invoice it added (its result step survives a reload), and may
+  // start with the mailbox check (the dashboard's "Check the mailbox").
+  const source = screen === 'add' && q.get('source') === 'mailbox' ? 'mailbox' : null;
+  return { screen, id: screen === 'review' || screen === 'add' ? id : null, step, ...(source ? { source } : {}) };
 }
 
 /** The query string for a route, keeping any other parameters already there. */
-export function routeSearch({ screen = 'home', id = null, step = 1 } = {}, current = '') {
+export function routeSearch({ screen = 'home', id = null, step = 1, source = null } = {}, current = '') {
   const q = new URLSearchParams(current || '');
-  for (const k of ['view', 'screen', 'id', 'step']) q.delete(k);
+  for (const k of ['view', 'screen', 'id', 'step', 'source']) q.delete(k);
   q.set('view', 'simple');
   if (screen !== 'home') q.set('screen', screen);
   if (id) q.set('id', id);
   if (screen !== 'home' && step > 1) q.set('step', String(step));
+  if (screen === 'add' && source === 'mailbox') q.set('source', 'mailbox');
   return `?${q.toString()}`;
 }
 

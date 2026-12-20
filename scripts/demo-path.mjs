@@ -21,7 +21,7 @@ import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE = 'http://localhost:4173';
+const BASE = process.env.BASE || 'http://localhost:4173';
 const MAILBOX = 'http://127.0.0.1:4010'; // the simulated mailbox's control (scripts/simulated-mailbox-server.mjs)
 const OUT = process.argv[2];
 fs.mkdirSync(OUT, { recursive: true });
@@ -69,7 +69,7 @@ const atStep = (page, where, name) =>
 // As the demo script says: Home -> Review now -> "Skip: next invoice" until the title names it.
 const reviewBySkipping = async (page, number) => {
   if (!(await page.locator('.simple-home h1').count())) await page.getByRole('button', { name: '← Back to my tasks' }).click();
-  await page.locator('.simple-card-invoices').getByRole('button', { name: 'Review now' }).click();
+  await page.getByRole('button', { name: 'Review all in order' }).click();
   for (let skips = 0; skips < 12; skips += 1) {
     await atStep(page, 'Step 1 of 4', 'What the agent found');
     const title = await page.locator('.wizard-title').textContent();
@@ -79,6 +79,22 @@ const reviewBySkipping = async (page, number) => {
   }
   throw new Error(`${number} not reached by skipping`);
 };
+
+// ----- the dashboard, for each role, on the fresh month -----
+for (const [who, email] of [
+  ['reviewer', 'rita@demo.example'],
+  ['approver', 'priya@demo.example'],
+  ['payer', 'sam@demo.example'],
+  ['admin', 'ada@demo.example'],
+]) {
+  const page = await signIn(email);
+  await page.locator('.cc-figures').waitFor();
+  const nav = (await page.locator('.cc-nav-item').allTextContents()).join(' | ');
+  const rows = await page.locator('.cc-table tbody tr').count();
+  console.log(`dashboard ${who}: nav [${nav}], ${rows} decision rows`);
+  await shot(page, `dashboard-${who}`);
+  await page.context().close();
+}
 
 // ----- reviewer -----
 const rita = await signIn('rita@demo.example');
@@ -127,9 +143,9 @@ await shot(rita, 'review-hos-done');
 // ----- approver -----
 const priya = await signIn('priya@demo.example');
 // The invoice added today must not shrink "Handled by the agent" to one invoice.
-const handled = (await priya.locator('.simple-handled').innerText()).replace(/\n+/g, ' ');
+const handled = (await priya.locator('[data-figure=handled]').innerText()).replace(/\n+/g, ' ');
 console.log('handled (after adding one today):', handled);
-if (!/\b10 invoices checked/.test(handled)) problems.push(`"Handled by the agent" changed after adding an invoice: ${handled}`);
+if (!/\b10 invoices read and checked/.test(handled)) problems.push(`"Handled by the agent" changed after adding an invoice: ${handled}`);
 await shot(priya, 'approver-home');
 console.log('skips to BG-2026-0914 (approver):', await reviewBySkipping(priya, 'BG-2026-0914'));
 await shot(priya, 'review-bg-found');
@@ -149,7 +165,7 @@ await shot(priya, 'review-bg-done');
 
 // ----- payer -----
 const sam = await signIn('sam@demo.example');
-console.log('payer cards:', (await sam.locator('.simple-card h3').allTextContents()).join(' | '));
+console.log('payer tasks:', (await sam.locator('.cc-task').allTextContents()).join(' | '));
 await shot(sam, 'payer-home');
 await sam.locator('.simple-card-payments').getByRole('button', { name: 'Open payments' }).click();
 await sam.getByRole('navigation', { name: 'Workflows' }).waitFor();
