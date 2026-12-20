@@ -193,7 +193,7 @@ After sign-in everyone lands on Simple mode's dashboard ("Command centre"), buil
 
 - **Navigation by role**: Dashboard for everyone; Invoices (reviewer, approver), Payments
   (payer), Suppliers (approver, admin), Reconciliation (payer, approver), Reports (approver,
-  admin). Until their Simple pages exist, these open the existing screen in Full view.
+  admin). Each opens its Simple-mode page or wizard (below).
 - **Four key figures**: overdue (amount, count, oldest due date); decisions waiting for you,
   split into ready (the agent found nothing) and need a look; problems caught before payment
   (distinct invoices and their value in the busiest 30 days of the last 90); and handled by
@@ -209,6 +209,42 @@ After sign-in everyone lands on Simple mode's dashboard ("Command centre"), buil
 
 Nothing on it decides anything: every action still goes through the existing endpoints.
 Screenshots per role at desktop and phone width: `docs/screenshots/`.
+
+## Simple mode: the wizards
+
+One decision per screen, problems always on the first step, and every action through the
+existing endpoint (roles, CSRF, compare-and-set, notes, segregation of duties and audit
+unchanged; no new business rules). If someone else acted first (a 409), the wizard says so,
+shows the latest, and never retries with other values.
+
+- **Payment run** (payers; *Payments to schedule*): What's due (approved invoices, overdue
+  first, the total and the simulated account) → Check the warnings (unverified, pending or
+  recently changed bank details, an open supplier query, a cash shortfall; none can be
+  hidden) → Schedule (pick invoices, method, date starting at the due date) → Done (what was
+  scheduled and when the simulated bank runs it). A supplier without verified details starts
+  on Cheque, and step 2 offers **Propose bank details**.
+- **Scheduled payments** (*Payments*): Reschedule, Cancel (note required) and Record a manual
+  payment, as the invoice allows; payment notices (send: approver or admin; discard with a
+  reason).
+- **Bank-detail change** (*Suppliers*): What changed (masked old and new, who proposed it,
+  where it came from) → Verify (approver or admin reveals with a reason, audited) → Approve or
+  reject with a note (the proposer can only withdraw) → Done. **Propose bank details** is its
+  own three-step wizard (payer or admin).
+- **Supplier email** (*Invoices → Supplier emails*): What they asked (one sentence, the
+  invoices, known sender or not) → The agent's reply (drafted from the records, editable) or
+  why a person decides → Send, close or pass to a person → Done. A bank-detail request is never
+  answered: it goes to the bank-detail check. Samples and **Paste an email** stay.
+- **Bank reconciliation** (*Reconciliation*; payers act, approvers look): one open statement
+  line at a time with the agent's suggestion and reason: Confirm, Not this one (note), or
+  Leave for later; then the remaining count.
+- **Review an invoice**: step 1 now has **History** (the audit trail); step 2 has **More
+  actions** (Edit fields, Link a purchase order, Process again, Cancel the invoice), each
+  only when the server allows it for this person, with its note rule.
+- **Reports** (approvers, administrators): the latest month-end report and today's daily
+  summary (`GET /api/daily-summary`).
+
+Tests: `server/test/simpleWizards.test.js` (each wizard's calls: main path, a 409, the wrong
+role, audit entries) and `client/test/flows.test.js` (what each step shows).
 
 ## Demo script
 

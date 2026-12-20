@@ -1,30 +1,56 @@
 // Where Simple mode is, in the address bar: ?view=simple&screen=review&id=<invoice>&step=2.
 // Back and forward in the browser move between wizard steps; a reload stays put.
-// Only these keys are used (and source=mailbox for the add wizard); other parameters are left alone.
+// Only these keys are used (screen, id, abn, step, and source=mailbox for the add
+// wizard); other parameters in the address are left alone.
 
-export const SCREENS = ['home', 'add', 'review'];
+export const SCREENS = [
+  'home',
+  'add',
+  'review',
+  'invoices', // the invoices page: the queue, adding, supplier emails
+  'payments', // the payment run wizard
+  'scheduled', // scheduled payments: reschedule, cancel, record, notices
+  'suppliers', // suppliers and their bank details
+  'bank-change', // a bank-detail change waiting for approval (abn)
+  'propose-bank', // propose new bank details (abn)
+  'emails', // supplier emails: the list, samples, paste
+  'email', // one supplier email (id)
+  'reconcile', // bank reconciliation, one line at a time
+  'reports', // the month-end report and the daily summary
+];
+const NEEDS_ID = ['review', 'email'];
+const NEEDS_ABN = ['bank-change', 'propose-bank'];
+const KEEPS_ID = ['review', 'add', 'email'];
 
-/** The Simple mode route in a query string: { screen, id, step } (step counts from 1). */
+/** The Simple mode route in a query string: { screen, id, step, abn?, source? } (step counts from 1). */
 export function parseRoute(search) {
   const q = new URLSearchParams(search || '');
   const asked = SCREENS.includes(q.get('screen')) ? q.get('screen') : 'home';
   const id = /^[a-f0-9]{24}$/i.test(q.get('id') || '') ? q.get('id') : null;
-  // A review needs an invoice; without one, home.
-  const screen = asked === 'review' && !id ? 'home' : asked;
+  const abn = /^\d{11}$/.test(q.get('abn') || '') ? q.get('abn') : null;
+  // A review or an email needs its record, a bank-detail screen its supplier; without one, home.
+  const screen = (NEEDS_ID.includes(asked) && !id) || (NEEDS_ABN.includes(asked) && !abn) ? 'home' : asked;
   const step = screen === 'home' ? 1 : Math.max(1, Math.min(9, Number.parseInt(q.get('step'), 10) || 1));
   // The add wizard keeps the invoice it added (its result step survives a reload), and may
   // start with the mailbox check (the dashboard's "Check the mailbox").
   const source = screen === 'add' && q.get('source') === 'mailbox' ? 'mailbox' : null;
-  return { screen, id: screen === 'review' || screen === 'add' ? id : null, step, ...(source ? { source } : {}) };
+  return {
+    screen,
+    id: KEEPS_ID.includes(screen) ? id : null,
+    step,
+    ...(NEEDS_ABN.includes(screen) ? { abn } : {}),
+    ...(source ? { source } : {}),
+  };
 }
 
 /** The query string for a route, keeping any other parameters already there. */
-export function routeSearch({ screen = 'home', id = null, step = 1, source = null } = {}, current = '') {
+export function routeSearch({ screen = 'home', id = null, step = 1, source = null, abn = null } = {}, current = '') {
   const q = new URLSearchParams(current || '');
-  for (const k of ['view', 'screen', 'id', 'step', 'source']) q.delete(k);
+  for (const k of ['view', 'screen', 'id', 'step', 'source', 'abn']) q.delete(k);
   q.set('view', 'simple');
   if (screen !== 'home') q.set('screen', screen);
   if (id) q.set('id', id);
+  if (abn && NEEDS_ABN.includes(screen)) q.set('abn', abn);
   if (screen !== 'home' && step > 1) q.set('step', String(step));
   if (screen === 'add' && source === 'mailbox') q.set('source', 'mailbox');
   return `?${q.toString()}`;

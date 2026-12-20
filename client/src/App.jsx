@@ -14,7 +14,7 @@ import AskView from './views/Ask.jsx';
 import Login from './views/Login.jsx';
 import SimpleApp from './simple/SimpleApp.jsx';
 import { viewInAddress, rememberedView, rememberView } from './simple/route.js';
-import { SimpleNav, roleLabel, initials } from './simple/dashboard.js';
+import { SimpleNav, roleLabel, initials, navKeyFor } from './simple/dashboard.js';
 
 // The Finance Operations Agent's workflows. `admin`: shown to administrators only.
 const TABS = [
@@ -123,6 +123,7 @@ export default function App() {
   // Simple mode (step-by-step screens) or Full view (every screen, as before).
   // Simple is the default after sign-in; each person's choice is remembered.
   const [view, setView] = useState(null);
+  const [simpleScreen, setSimpleScreen] = useState('home'); // for the nav's highlight
   useEffect(() => {
     if (!userId) {
       setView(null);
@@ -195,12 +196,10 @@ export default function App() {
   const tabs = noRole ? [] : TABS.filter(([, , , role]) => !role || hasRole(user, role));
   const View = noRole ? NoRole : (tabs.find(([id]) => id === tab) || tabs[0])[2];
   const simple = Boolean(user) && view === 'simple' && !noRole;
-  // Simple mode's navigation: the dashboard, or (until its Simple page exists) the screen in Full view.
+  // Simple mode's navigation: each item opens its Simple page (the address holds it; SimpleApp follows).
   const pickNav = (item) => {
-    if (item.screen === 'home') {
-      window.history.pushState(null, '', '?view=simple');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    } else openFull({ tab: item.full });
+    window.history.pushState(null, '', item.screen === 'home' ? '?view=simple' : `?view=simple&screen=${item.screen}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
   };
 
   return (
@@ -208,7 +207,7 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-row">
           <span className="brand-name">Finance Operations Agent</span>
-          {simple && <SimpleNav user={user} active="dashboard" onPick={pickNav} />}
+          {simple && <SimpleNav user={user} active={navKeyFor(simpleScreen)} onPick={pickNav} />}
           <div className="topbar-right">
             {health && (
               <span
@@ -305,7 +304,7 @@ export default function App() {
           }}
         />
       ) : health && user && view === 'simple' && !noRole ? (
-        <SimpleApp key={`simple-${version}`} user={user} health={health} onError={setError} onOpenFull={openFull} />
+        <SimpleApp key={`simple-${version}`} user={user} health={health} onError={setError} onOpenFull={openFull} onScreen={setSimpleScreen} />
       ) : health && user && view ? (
         <View
           key={`${tab}-${version}-${tab === 'invoices' ? openInvoiceId || '' : ''}`}

@@ -1442,7 +1442,7 @@ const LINE_COLUMNS = [
   ['amount', 'Amount', 'number'],
 ];
 const asInput = (v) => (v === null || v === undefined ? '' : String(v));
-const editableFrom = (e) => ({
+export const editableFrom = (e) => ({
   ...Object.fromEntries(EDIT_FIELDS.map(([k]) => [k, asInput(e[k])])),
   lines: (e.lines || []).map((l) => ({ ...Object.fromEntries(LINE_COLUMNS.map(([k]) => [k, asInput(l[k])])), unit: l.unit ?? null })),
 });
@@ -1730,7 +1730,7 @@ function Actions({ data, busy, onAct, user }) {
 
 // The reviewer's corrections form: every editable field, prefilled with what
 // the agent read, and the line items. Empty means "not on the invoice".
-function EditFields({ fields, setFields }) {
+export function EditFields({ fields, setFields }) {
   const set = (k) => (ev) => setFields((f) => ({ ...f, [k]: ev.target.value }));
   const setLine = (i, k) => (ev) => setFields((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, [k]: ev.target.value } : l)) }));
   const addLine = () => setFields((f) => ({ ...f, lines: [...(f.lines || []), { sku: '', description: '', qty: '', unitPrice: '', amount: '', unit: null }] }));

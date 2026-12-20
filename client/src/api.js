@@ -198,4 +198,8 @@ export const api = {
   reports: (params) => request(`/reports${query(params)}`),
   report: (id) => request(`/reports/${id}`),
   writeReport: (month) => request('/reports', json({ month })),
+  // Approvers and administrators: the daily summary as it would be emailed (nothing is sent).
+  dailySummary: () => request('/daily-summary'),
+  // The audit trail of one record (an invoice, a payment, a supplier...), newest last.
+  audit: (params) => request(`/audit${query(params)}`),
 };

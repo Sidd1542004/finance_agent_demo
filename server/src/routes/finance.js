@@ -3,6 +3,7 @@
 
 import { inRequestDeadline } from '../llm/deadline.js';
 import mongoose from 'mongoose';
+import { config } from '../config.js';
 
 import { VendorQuery, BankStatement } from '../models/index.js';
 import { sampleQueries, findSampleQuery, sampleStatement } from '../seed/data.js';
@@ -12,6 +13,8 @@ import { HttpError } from '../services/runs.js';
 import { processQuery, getQueryDetail, resolveQuery } from '../services/queries.js';
 import { processStatement, getStatementDetail, resolveLine } from '../services/statements.js';
 import { writeReport, getReportDetail } from '../services/reports.js';
+import { gatherDailySummary } from '../services/dailySummary.js';
+import { buildDailySummary } from '../agent/finance/dailySummary.js';
 import { loadDemoMonth } from '../services/demo.js';
 import { withDemoWipe } from '../services/demoReset.js';
 import { listQueries, listStatements, listReports } from '../services/listings.js';
@@ -179,6 +182,18 @@ export function registerFinanceRoutes(api, { upload, work }) {
   );
 
   // ---------- Month-end reporting ----------
+
+  // The daily summary, read-only (Simple mode's Reports page): the same email the scheduler
+  // sends (GET /api/cron/daily-summary), built now and only shown. Nothing is sent.
+  api.get(
+    '/daily-summary',
+    requireRole('approver', 'admin'),
+    wrap(async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const email = buildDailySummary({ ...(await gatherDailySummary(new Date())), appUrl: config.alerts.appUrl, companyName: config.companyName });
+      res.json({ subject: email.subject, counts: email.counts, text: email.text });
+    }),
+  );
 
   api.get(
     '/reports',

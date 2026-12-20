@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { money, day } from '../format.js';
+import { money, day, STATUS } from '../format.js';
 import { Wizard } from './wizard.js';
 import { checkSentence, statusSentence, RERUN_UNREAD } from './plain.js';
 import { splitChecks, decideOptions, suggestedNote, noteReady, quantityRows, isConflict, remainingAfter, stateSentence, nextInQueue, notReadYet } from './review.js';
-import { Disputes, Documents } from '../views/Invoices.jsx';
+import { Disputes, Documents, EditFields, editableFrom } from '../views/Invoices.jsx';
+import { moreActions, historyLine } from './flows.js';
 
 // "Review an invoice": what the agent found, decide, add a note, done. Every
 // decision goes through the existing actions endpoint (POST
@@ -28,6 +29,10 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const [changed, setChanged] = useState(null); // the server's message after a 409
   const [remaining, setRemaining] = useState(null);
   const [queue, setQueue] = useState([]); // this person's invoices to decide, in order (for "Skip")
+  const [history, setHistory] = useState([]); // the invoice's audit trail
+  const [showHistory, setShowHistory] = useState(false);
+  const [fields, setFields] = useState({}); // Edit fields
+  const [poNumber, setPoNumber] = useState(''); // Link a purchase order
   useEffect(() => {
     api
       .myTasks()
@@ -37,10 +42,11 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
 
   const load = useCallback(
     () =>
-      Promise.all([api.invoice(id), api.invoiceState(id)])
-        .then(([d, s]) => {
+      Promise.all([api.invoice(id), api.invoiceState(id), api.audit({ subjectId: id, limit: 100 }).catch(() => ({ items: [] }))])
+        .then(([d, s, h]) => {
           setDetail(d);
           setState(s);
+          setHistory(h.items || []);
         })
         .catch((err) => onError(err.message)),
     [id, onError],
@@ -55,7 +61,13 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
 
   const step = route.step;
   const options = detail ? decideOptions(detail, user) : [];
-  const option = options.find((o) => o.id === choice) || null;
+  // More actions, so nothing needs the full invoice screen: the ones the server allows this person now.
+  const more = detail
+    ? moreActions(detail)
+        .filter((a) => !options.some((o) => o.id === a.id))
+        .map((a) => ({ ...a, kind: 'more' }))
+    : [];
+  const option = [...options, ...more].find((o) => o.id === choice) || null;
   const to = (n) => go({ screen: 'review', id, step: n });
 
   // Coming back to "Decide" or later without a choice (a reload): start at step 1.
@@ -66,7 +78,10 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const submit = async () => {
     setSending(true);
     try {
-      await api.action(id, option.id, { note: note.trim() });
+      const body = { note: note.trim() };
+      if (option.id === 'edit_fields') body.fields = fields;
+      if (option.id === 'link_po') body.poNumber = poNumber;
+      await api.action(id, option.id, body);
       const t = await api.myTasks().catch(() => null);
       setRemaining(remainingAfter(t?.tasks?.invoices?.ids, id));
       await load();
@@ -101,7 +116,11 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
         : { next: { label: 'Add a note', disabled: !option, onClick: () => to(3) }, back: { onClick: () => to(1) } };
   else if (step === 3)
     nav = {
-      next: { label: option ? `Confirm: ${option.label}` : 'Confirm', disabled: !option || !noteReady(option, note) || sending, onClick: submit },
+      next: {
+        label: option ? `Confirm: ${option.label}` : 'Confirm',
+        disabled: !option || !noteReady(option, note) || sending || (option.id === 'link_po' && !poNumber),
+        onClick: submit,
+      },
       back: { onClick: () => to(2) },
     };
   else
@@ -177,6 +196,23 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
               </table>
             </div>
           )}
+          {history.length > 0 && (
+            <div>
+              <button className="link review-toggle" aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
+                {showHistory ? 'Hide the history' : `History (${history.length})`}
+              </button>
+              {showHistory && (
+                <ol className="review-history" aria-label="History">
+                  {history.map((h, i) => (
+                    <li key={h._id || i}>
+                      {historyLine(h, Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label])))}
+                      {h.reason ? <span className="hint"> Note: {h.reason}</span> : null}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
           {passed.length > 0 && (
             <div>
               <button className="link review-toggle" aria-expanded={showPassed} onClick={() => setShowPassed((v) => !v)}>
@@ -221,6 +257,36 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
             </div>
           )}
           {option?.kind === 'ask' && <Disputes invoiceId={inv._id} user={user} onError={onError} />}
+          {more.length > 0 && (
+            <fieldset className="review-more">
+              <legend>More actions</legend>
+              <div className="review-options" role="radiogroup" aria-label="More actions">
+                {more.map((o) => (
+                  <label key={o.id} className={`review-option${choice === o.id ? ' review-option-on' : ''}`}>
+                    <input
+                      type="radio"
+                      name="decision"
+                      value={o.id}
+                      checked={choice === o.id}
+                      onChange={() => {
+                        setChoice(o.id);
+                        setNote('');
+                        if (o.id === 'edit_fields') setFields(editableFrom(e));
+                        if (o.id === 'link_po') setPoNumber(inv.match?.suggestions?.[0]?.poNumber || detail.linkablePos?.[0]?.poNumber || '');
+                      }}
+                    />
+                    <span>
+                      <strong>{o.label}</strong>
+                      <span className="hint">
+                        {o.help}
+                        {o.noteRequired ? ' A note is required.' : ''}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <button className="link review-full" onClick={() => onOpenFull({ tab: 'invoices', invoiceId: inv._id })}>
             Something else? Open the full invoice screen
           </button>
@@ -229,6 +295,21 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
 
       {step === 3 && option && (
         <div className="review-note">
+          {option.id === 'edit_fields' && <EditFields fields={fields} setFields={setFields} />}
+          {option.id === 'link_po' && (
+            <>
+              <label className="field-label" htmlFor="review-po">
+                Purchase order
+              </label>
+              <select id="review-po" value={poNumber} onChange={(ev) => setPoNumber(ev.target.value)}>
+                {[...(inv.match?.suggestions || []).map((x) => x.poNumber), ...(detail.linkablePos || []).map((x) => x.poNumber)]
+                  .filter((v, i, a) => v && a.indexOf(v) === i)
+                  .map((po) => (
+                    <option key={po}>{po}</option>
+                  ))}
+              </select>
+            </>
+          )}
           <label className="field-label" htmlFor="review-note">
             Note for the record{option.noteRequired ? ' (required)' : ' (optional)'}
           </label>

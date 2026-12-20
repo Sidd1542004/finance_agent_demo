@@ -15,7 +15,9 @@
 //   reviewer: Home -> Add an invoice (sample) -> Review SCP-7731 -> Ask the supplier -> Send (outbox)
 //             -> review HOS-10517 -> Put on hold (hold is a reviewer action)
 //   approver: Home -> review BG-2026-0914 (the clean, large invoice) -> Approve
-//   payer:    Home -> "Payments to schedule" opens the existing Payments screen
+//   payer:    propose Bluegum's bank details; approver checks and approves them; payer runs the
+//             payment run (4 steps), scheduled payments, reconciliation; approver Reports;
+//             reviewer supplier emails, the review wizard's History and More actions
 //   admin:    Add an invoice -> Check the mailbox now (one email: imported and read), again (No new invoices)
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -163,14 +165,125 @@ await atStep(priya, 'Step 4 of 4', 'Done');
 console.log('approve done:', (await priya.locator('.review-done').innerText()).replace(/\n+/g, ' '));
 await shot(priya, 'review-bg-done');
 
-// ----- payer -----
+// ----- payer: the payment run, scheduled payments, bank details, reconciliation -----
 const sam = await signIn('sam@demo.example');
 console.log('payer tasks:', (await sam.locator('.cc-task').allTextContents()).join(' | '));
 await shot(sam, 'payer-home');
-await sam.locator('.simple-card-payments').getByRole('button', { name: 'Open payments' }).click();
-await sam.getByRole('navigation', { name: 'Workflows' }).waitFor();
-console.log('payer lands on:', await sam.locator('.mainnav-item[aria-current=page]').textContent());
-await shot(sam, 'payer-payments-screen');
+// Propose new bank details (payer): Bluegum is not verified.
+await sam.goto(`${BASE}/?view=simple&screen=propose-bank&abn=36600733916`);
+await atStep(sam, 'Step 1 of 3', 'The new details');
+await sam.getByLabel('Account name').fill('Bluegum IT Services (SIMULATED)');
+await sam.getByLabel('BSB').fill('999-003');
+await sam.getByLabel('Account number').fill('33916001');
+await shot(sam, 'propose-1-details');
+await sam.getByRole('button', { name: 'Where they came from' }).click();
+await atStep(sam, 'Step 2 of 3', 'Where they came from');
+await sam.locator('textarea').first().fill('Confirmed by phone with Bluegum accounts on the number in our records.');
+await shot(sam, 'propose-2-source');
+await sam.getByRole('button', { name: 'Submit for approval' }).click();
+await atStep(sam, 'Step 3 of 3', 'Submitted');
+await shot(sam, 'propose-3-submitted');
+
+// ----- approver: the bank-detail check, reports -----
+const priya2 = await signIn('priya@demo.example');
+await priya2.locator('.cc-nav-item', { hasText: 'Suppliers' }).click();
+await priya2.getByRole('heading', { name: 'Suppliers' }).waitFor();
+await shot(priya2, 'suppliers');
+await priya2.locator('tr, li', { hasText: 'Bluegum' }).getByRole('button').first().click();
+await atStep(priya2, 'Step 1 of 4', 'What changed');
+await shot(priya2, 'bankchange-1-what-changed');
+await priya2.getByRole('button', { name: 'Verify the details' }).click();
+await atStep(priya2, 'Step 2 of 4', 'Verify');
+await priya2.locator('#reveal-reason').fill('Checking it against the call-back record.');
+await priya2.getByRole('button', { name: 'Show the full details' }).click();
+await priya2.getByText('Shown in full for you only').waitFor();
+await shot(priya2, 'bankchange-2-verify');
+await priya2.getByRole('button', { name: 'Approve or reject' }).click();
+await atStep(priya2, 'Step 3 of 4', 'Approve or reject');
+await shot(priya2, 'bankchange-3-decide');
+await priya2.getByRole('button', { name: 'Approve the new details' }).click();
+await atStep(priya2, 'Step 4 of 4', 'Done');
+await shot(priya2, 'bankchange-4-done');
+// The payment run, now that Bluegum's bank details are verified.
+await sam.goto(`${BASE}/?view=simple&screen=payments&step=1`);
+await atStep(sam, 'Step 1 of 4', 'What’s due');
+console.log('payment run:', await sam.locator('.flow-lead').first().innerText());
+await shot(sam, 'payrun-1-whats-due');
+await sam.getByRole('button', { name: 'Check the warnings' }).click();
+await atStep(sam, 'Step 2 of 4', 'Check the warnings');
+console.log('warnings:', (await sam.locator('.flow-item').allInnerTexts()).map((x) => x.replace(/\n+/g, ' ')).join(' | '));
+await shot(sam, 'payrun-2-warnings');
+await sam.getByRole('button', { name: 'Choose what to schedule' }).click();
+await atStep(sam, 'Step 3 of 4', 'Schedule');
+await shot(sam, 'payrun-3-schedule');
+await sam.getByRole('button', { name: /^Schedule \d+ payments?$/ }).click();
+await atStep(sam, 'Step 4 of 4', 'Done');
+const scheduled = (await sam.locator('.flow-results li').allInnerTexts()).map((x) => x.replace(/\n+/g, ' '));
+console.log('scheduled:', scheduled.join(' | '));
+if (!scheduled.length || scheduled.some((x) => /Not scheduled/.test(x))) problems.push(`payment run: ${scheduled.join(' | ') || 'nothing scheduled'}`);
+await shot(sam, 'payrun-4-done');
+await sam.getByRole('button', { name: 'See scheduled payments' }).click();
+await sam.getByRole('heading', { name: 'Scheduled payments' }).waitFor();
+await shot(sam, 'scheduled-list');
+await sam.locator('.flow-list li').first().getByRole('button').first().click();
+await sam.getByRole('button', { name: 'Reschedule' }).click();
+await shot(sam, 'scheduled-reschedule');
+await sam.locator('.flow-form').getByRole('button', { name: 'Back' }).click();
+await sam.getByRole('button', { name: 'Cancel the payment' }).click();
+await shot(sam, 'scheduled-cancel-note');
+await sam.locator('.flow-form').getByRole('button', { name: 'Back' }).click();
+
+// Bank reconciliation: one line at a time.
+await sam.goto(`${BASE}/?view=simple&screen=reconcile`);
+await sam.getByRole('heading', { name: 'Bank reconciliation' }).waitFor();
+await sam.waitForTimeout(800);
+const sampleBtn = sam.getByRole('button', { name: /sample statement/i });
+if (await sampleBtn.count()) await sampleBtn.click();
+await sam.locator('.flow-line').waitFor({ timeout: 60000 });
+await shot(sam, 'reconcile-1-line');
+await sam.getByRole('button', { name: 'Leave for later' }).click();
+await sam.waitForTimeout(400);
+await shot(sam, 'reconcile-2-next-line');
+
+await priya2.locator('.cc-nav-item', { hasText: 'Reports' }).click();
+await priya2.getByRole('heading', { name: 'Reports' }).waitFor();
+await priya2.getByRole('heading', { name: 'Daily summary' }).waitFor();
+await shot(priya2, 'reports');
+
+// ----- reviewer: supplier emails, More actions and History -----
+const rita2 = await signIn('rita@demo.example');
+await rita2.goto(`${BASE}/?view=simple&screen=emails`);
+await rita2.getByRole('heading', { name: 'Supplier emails' }).waitFor();
+await shot(rita2, 'emails-list');
+await rita2.getByRole('button', { name: /Disputes a late payment/ }).click();
+await atStep(rita2, 'Step 1 of 4', 'What they asked');
+await shot(rita2, 'email-1-what-they-asked');
+await rita2.locator('.wizard-nav').getByRole('button').last().click();
+await atStep(rita2, 'Step 2 of 4', 'The agent’s reply');
+await shot(rita2, 'email-2-reply');
+await rita2.getByRole('button', { name: 'Decide' }).click();
+await atStep(rita2, 'Step 3 of 4', 'Send or pass on');
+await shot(rita2, 'email-3-send-or-pass');
+await rita2.getByRole('button', { name: /Pass to a person/ }).click();
+await atStep(rita2, 'Step 4 of 4', 'Done');
+await shot(rita2, 'email-4-done');
+await rita2.goto(`${BASE}/?view=simple&screen=emails`);
+await rita2.getByRole('button', { name: /Asks to change bank details/ }).click();
+await atStep(rita2, 'Step 1 of 4', 'What they asked');
+await rita2.locator('.wizard-nav').getByRole('button').last().click();
+await atStep(rita2, 'Step 2 of 4', 'The agent’s reply');
+await shot(rita2, 'email-bank-request-never-answered');
+
+await rita2.goto(`${BASE}/?view=simple`);
+await rita2.locator('.simple-home h1').waitFor();
+await reviewBySkipping(rita2, 'SCP-7731');
+await rita2.getByRole('button', { name: /History/ }).click();
+await rita2.locator('.review-history li').first().waitFor();
+await shot(rita2, 'review-history');
+await rita2.locator('.wizard-nav').getByRole('button', { name: 'Decide' }).click();
+await atStep(rita2, 'Step 2 of 4', 'Decide');
+await rita2.locator('.review-more').scrollIntoViewIfNeeded();
+await shot(rita2, 'review-more-actions');
 
 // ----- administrator: Check the mailbox now (the simulated mailbox) -----
 // One email arrives with an invoice PDF; the check imports it and the agent reads it.

@@ -19,16 +19,15 @@ const shortDay = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString(
 
 /**
  * The navigation, by role: what this person can use, nothing else.
- * Each item opens its Simple-mode page (`screen`) or, until that page exists,
- * the existing screen in Full view (`full`).
+ * Each item opens its Simple-mode page (`screen`).
  */
 export const NAV = Object.freeze([
   { key: 'dashboard', label: 'Dashboard', roles: null, screen: 'home' },
-  { key: 'invoices', label: 'Invoices', roles: ['reviewer', 'approver'], full: 'invoices' },
-  { key: 'payments', label: 'Payments', roles: ['payer'], full: 'payments' },
-  { key: 'suppliers', label: 'Suppliers', roles: ['approver', 'admin'], full: 'suppliers' },
-  { key: 'reconciliation', label: 'Reconciliation', roles: ['payer', 'approver'], full: 'bank' },
-  { key: 'reports', label: 'Reports', roles: ['approver', 'admin'], full: 'report' },
+  { key: 'invoices', label: 'Invoices', roles: ['reviewer', 'approver'], screen: 'invoices' },
+  { key: 'payments', label: 'Payments', roles: ['payer'], screen: 'scheduled' },
+  { key: 'suppliers', label: 'Suppliers', roles: ['approver', 'admin'], screen: 'suppliers' },
+  { key: 'reconciliation', label: 'Reconciliation', roles: ['payer', 'approver'], screen: 'reconcile' },
+  { key: 'reports', label: 'Reports', roles: ['approver', 'admin'], screen: 'reports' },
 ]);
 export const navItems = (user) => NAV.filter((n) => !n.roles || hasRole(user, ...n.roles));
 
@@ -111,7 +110,7 @@ function Figure({ f }) {
   );
 }
 
-function Decisions({ rows, onReview, onReviewAll }) {
+export function Decisions({ rows, onReview, onReviewAll }) {
   return h(
     'section',
     { className: 'cc-card cc-decisions', 'aria-labelledby': 'cc-decisions-title' },
@@ -324,3 +323,21 @@ export function SimpleNav({ user, active = 'dashboard', onPick = () => {} }) {
     ),
   );
 }
+
+// Which nav item a Simple-mode screen belongs to (for the header's highlight).
+const SCREEN_NAV = {
+  home: 'dashboard',
+  invoices: 'invoices',
+  review: 'invoices',
+  add: 'invoices',
+  emails: 'invoices',
+  email: 'invoices',
+  payments: 'payments',
+  scheduled: 'payments',
+  suppliers: 'suppliers',
+  'bank-change': 'suppliers',
+  'propose-bank': 'suppliers',
+  reconcile: 'reconciliation',
+  reports: 'reports',
+};
+export const navKeyFor = (screen) => SCREEN_NAV[screen] || 'dashboard';

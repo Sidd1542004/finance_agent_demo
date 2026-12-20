@@ -93,16 +93,29 @@ system's roles. The approver decides; the reviewer parks invoices that need more
 4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
 5. "Done: approved, and a payer can now schedule the payment."
 
-### 10:15 to 11:15: schedule the payment (Sam's window)
+### 10:15 to 11:15: bank details, then the payment run (Sam's and Priya's windows)
 
-1. Refresh Sam's dashboard. "No decisions for a payer; now **Payments to schedule** shows 1, and
-   the payment appears under **Payments in the next 7 days** once scheduled."
-2. Click **Open payments**. "The existing Payments screen opens. Simple mode didn't replace the
-   payment rules, it just leads Sam to them."
-3. If there's time, schedule it on that screen (simulated bank).
+Bluegum has no verified bank details yet, so a bank payment would be refused.
+
+1. Refresh Sam's dashboard: **Payments to schedule** shows 1. Click **Open payments**: the
+   payment run's step 1 lists BG-2026-0914, overdue, with the simulated account. **Check the
+   warnings**: "Bluegum has no verified bank details." Click **Propose bank details for
+   Bluegum**, enter Account name *Bluegum IT Services (SIMULATED)*, BSB *999-003*, account
+   *33916001*, say where they came from, **Submit for approval**.
+2. Priya: **Suppliers → Bluegum → Verify the details**, type why, **Show the full details**,
+   **Approve or reject → Approve the new details**. "Two people for every bank change, and the
+   proposer can't approve it."
+3. Sam: open the payment run again. The warning is now "changed recently". **Choose what to
+   schedule** (EFT, the next possible date) **→ Schedule 1 payment**. Done shows when the
+   simulated bank runs it. **See scheduled payments** shows Reschedule and Cancel.
+
+If time is short, skip steps 1–2 and schedule it by Cheque: the wizard starts on Cheque for a
+supplier without verified details.
 
 ### 11:15 to 12:00: close
 
+- Optional: Sam **Reconciliation** (one statement line at a time), Priya **Reports**, Rita
+  **Invoices → Supplier emails** (a bank-detail request is never answered).
 - Click **Full view** in any window: "All the detailed screens are still here for the finance team."
 - **Say:** "Every decision went through the same checks as before: who is allowed, the note, the
   history. Only what's on the screen changed."
