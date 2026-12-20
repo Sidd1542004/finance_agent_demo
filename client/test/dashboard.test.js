@@ -74,14 +74,15 @@ const NOW = new Date('2026-12-19T14:00:00');
 
 test('the navigation shows only what each role can use', () => {
   const keys = (who) => navItems(people[who]).map((n) => n.label);
-  assert.deepEqual(keys('reviewer'), ['Dashboard', 'Invoices']);
-  assert.deepEqual(keys('approver'), ['Dashboard', 'Invoices', 'Suppliers', 'Reconciliation', 'Reports']);
-  assert.deepEqual(keys('payer'), ['Dashboard', 'Payments', 'Reconciliation']);
+  // Every role reaches Suppliers (reviewers read only); invoices for all three; payments for payers and approvers.
+  assert.deepEqual(keys('reviewer'), ['Dashboard', 'Invoices', 'Suppliers']);
+  assert.deepEqual(keys('approver'), ['Dashboard', 'Invoices', 'Payments', 'Suppliers', 'Reconciliation', 'Reports']);
+  assert.deepEqual(keys('payer'), ['Dashboard', 'Invoices', 'Payments', 'Suppliers', 'Reconciliation']);
   assert.deepEqual(keys('admin'), ['Dashboard', 'Invoices', 'Payments', 'Suppliers', 'Reconciliation', 'Reports'], 'an administrator holds every role');
   const html = render(SimpleNav, { user: people.payer, active: 'dashboard' });
   assert.match(html, /<nav class="cc-nav" aria-label="Main">/);
   assert.match(html, /aria-current="page">Dashboard</);
-  assert.doesNotMatch(html, /Invoices|Suppliers|Reports/);
+  assert.doesNotMatch(html, /Reports/, 'a payer has no Reports');
 });
 
 test('the header: the main role and initials', () => {

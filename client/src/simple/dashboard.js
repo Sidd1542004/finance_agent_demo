@@ -23,9 +23,9 @@ const shortDay = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString(
  */
 export const NAV = Object.freeze([
   { key: 'dashboard', label: 'Dashboard', roles: null, screen: 'home' },
-  { key: 'invoices', label: 'Invoices', roles: ['reviewer', 'approver'], screen: 'invoices' },
-  { key: 'payments', label: 'Payments', roles: ['payer'], screen: 'scheduled' },
-  { key: 'suppliers', label: 'Suppliers', roles: ['approver', 'admin'], screen: 'suppliers' },
+  { key: 'invoices', label: 'Invoices', roles: ['reviewer', 'approver', 'payer'], screen: 'invoices' },
+  { key: 'payments', label: 'Payments', roles: ['payer', 'approver'], screen: 'scheduled' },
+  { key: 'suppliers', label: 'Suppliers', roles: null, screen: 'suppliers' },
   { key: 'reconciliation', label: 'Reconciliation', roles: ['payer', 'approver'], screen: 'reconcile' },
   { key: 'reports', label: 'Reports', roles: ['approver', 'admin'], screen: 'reports' },
 ]);
@@ -329,11 +329,13 @@ const SCREEN_NAV = {
   home: 'dashboard',
   invoices: 'invoices',
   review: 'invoices',
+  invoice: 'invoices',
   add: 'invoices',
   emails: 'invoices',
   email: 'invoices',
   payments: 'payments',
   scheduled: 'payments',
+  'payment-history': 'payments',
   suppliers: 'suppliers',
   'bank-change': 'suppliers',
   'propose-bank': 'suppliers',

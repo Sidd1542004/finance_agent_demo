@@ -3502,3 +3502,96 @@ button.ask-ref {
     width: 100%;
   }
 }
+
+/* ---------- Simple mode: closing the Full-view gaps (invoices, payments, Ask) ---------- */
+.browse-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin: 8px 0 12px;
+}
+label.browse-filters {
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 360px;
+}
+.browse-filters label {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 220px;
+}
+.browse-filters input,
+.browse-filters select {
+  min-height: 44px;
+}
+.browse-list .cc-list-right {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.flow-buttons-column {
+  flex-direction: column;
+  align-items: stretch;
+}
+.flow-buttons-column .cc-btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+.invoice-page .review-sentence {
+  margin-top: 0;
+}
+.reports-past,
+.statements .flow-list {
+  margin-top: 8px;
+}
+.ask-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.ask-presets .cc-btn {
+  min-height: 44px;
+  text-align: left;
+}
+.ask-compact .ask-form textarea {
+  width: 100%;
+}
+.ask-fab {
+  min-height: 40px;
+  background: var(--cc-gold-ink);
+  color: var(--cc-navy);
+  border-color: var(--cc-gold-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ask-drawer {
+  position: fixed;
+  right: 20px;
+  top: 72px;
+  z-index: 60;
+  width: min(440px, calc(100vw - 40px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  box-shadow: 0 8px 28px rgba(11, 31, 51, 0.25);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--cc-ink);
+  text-align: left;
+}
+.ask-drawer .cc-card {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .ask-drawer {
+    right: 8px;
+    left: 8px;
+    top: 64px;
+    width: auto;
+  }
+  .browse-list .cc-list-right {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+}

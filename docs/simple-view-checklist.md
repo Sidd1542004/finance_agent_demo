@@ -1,97 +1,77 @@
-# Full view → Simple view checklist (Stage 3, item 13)
+# Full view → Simple view checklist
 
-Every action a reviewer, approver and payer can take in Full view today, and where it lives
-in Simple view. Admin-only screens (Admin, Settings, mailbox connections, the demo buttons) are
-left out: administrators keep Full view.
+Every action a reviewer, approver and payer can take in Full view, and where it lives in
+Simple view. Nothing is missing, so Full view is now for administrators only (Stage 3): only
+they see the Simple / Full switch, and `?view=full` or a saved Full preference brings anyone
+else to the Simple dashboard.
 
-**Result: Simple view does not yet cover everything, so Full view is not hidden.** The gaps are
-marked **Missing** below and listed at the end.
+This is a presentation choice, not a security boundary. Every endpoint keeps its own role
+check; `server/test/simpleCoverage.test.js` calls the endpoints behind each row below for each
+role, and checks that the admin-only ones (users, settings, the mailbox connection, run due
+payments, reset) refuse everyone else.
+
+**Admin-only, in Full view** (as decided): Settings, Users, the mailbox connection, Agent runs,
+the raw audit log and the month-end report's CSV download. Note: `GET /api/reports/:id/csv`
+has no role check of its own (any signed-in person can call it); only the screen is
+admin-only. Say if the route should be restricted too.
 
 How this was built: from the Full-view screens (`client/src/views/*.jsx`), the invoice actions
-and their roles (`server/src/agent/finance/lifecycle.js`) and the routes' role checks. The
-Simple review wizard opens only invoices in the person's queue (`/api/my-tasks`), so an action
-on an invoice outside the queue (approved, paid, rejected, cancelled) has no Simple home.
+and their roles (`server/src/agent/finance/lifecycle.js`) and the routes' role checks.
 
 ## Reviewer
 
-| Full view action | Simple view |
-|---|---|
-| Add an invoice: sample, upload a file | Add an invoice → sample / file |
-| Add an invoice: paste the invoice text | **Missing** |
-| Sync the mailbox (Sync inbox now) | Add an invoice → Check the mailbox now |
-| Put on hold (`hold`) | Review wizard → Decide |
-| Ask for a corrected invoice (`request_correction`) | Review wizard → Decide |
-| Process again (`rerun`), incl. Received | Review wizard → Decide / More actions ("Let the agent read it") |
-| Edit fields (`edit_fields`) | Review wizard → More actions |
-| Link a purchase order (`link_po`) | Review wizard → More actions |
-| Ask the supplier: draft, edit, send, resolve, discard a query | Review wizard → step 1 (the same Disputes panel) |
-| Open the invoice, PO and delivery slip documents | Review wizard → step 1 |
-| See an invoice's history | Review wizard → History |
-| Browse or search all invoices (any status) | **Missing**: Simple lists only the person's queue |
-| Supplier emails: paste, samples, send reply, close, pass to a person (`resolveQuery`) | Invoices → Supplier emails → email wizard |
-| Supplier emails: Process again (`/queries/:id/rerun`) | **Missing** |
-| Payment notices: draft (processing / failed) | **Missing** |
-| Payment notices: discard | Payments → Scheduled payments (payer view; reviewers have no Payments nav item) **Missing for reviewers** |
-| Suppliers: look at a supplier and its history (read only) | **Missing**: no Suppliers nav item for reviewers |
-| Month-end report: write, choose a month, past reports, CSV | **Missing**: Reports is approver/admin only in Simple |
-| Ask (questions in plain words, `/orchestrator/ask`) | **Missing** |
+| Full view action                                                      | Simple view                                                                        |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Add an invoice: sample, upload a file                                 | Add an invoice → sample / file                                                     |
+| Add an invoice: paste the invoice text                                | Add an invoice → Or paste the invoice text                                         |
+| Sync the mailbox (Sync inbox now)                                     | Add an invoice → Check the mailbox now                                             |
+| Put on hold, ask for a corrected invoice                              | Review wizard → Decide                                                             |
+| Process again (`rerun`), incl. Received                               | Review wizard → Decide / More actions; invoice page → More actions                 |
+| Edit fields, link a purchase order                                    | Review wizard → More actions; invoice page → More actions                          |
+| Ask the supplier: draft, edit, send, resolve, discard a query         | Review wizard → step 1; invoice page (the same Disputes panel)                     |
+| Open the invoice, PO and delivery slip documents                      | Review wizard → step 1; invoice page                                               |
+| See an invoice's history                                              | Review wizard → History; invoice page → History                                    |
+| Browse or search all invoices (any status)                            | Invoices → All invoices (search by number or supplier, filter by status) → Open    |
+| Supplier emails: paste, samples, send reply, close, pass to a person  | Invoices → Supplier emails → email wizard                                          |
+| Supplier emails: Process again                                        | Email wizard → step 1 → Process again                                              |
+| Suppliers: look at a supplier (no bank details for reviewers)         | Suppliers (read only)                                                              |
+| Month-end report (the server lets reviewers write one)                | Not offered in Simple, as decided (Reports is approver and admin)                  |
+| Payment notices (draft, discard)                                      | Not offered in Simple, as decided (reviewers get no payment notices)               |
+| Ask                                                                   | "Ask the agent" on every screen; preset questions on an invoice page               |
 
 ## Approver
 
-| Full view action | Simple view |
-|---|---|
-| Approve (`approve`), Approve what arrived (`approve_received`) | Review wizard → Decide |
-| Reject (`reject`), incl. failed invoices | Review wizard → Decide |
-| Not a duplicate (`clear_duplicate`) | Review wizard → Decide |
-| Cancel the invoice (`cancel`) while waiting for a decision or failed | Review wizard → More actions |
-| Cancel the invoice when approved or payment failed | **Missing** (invoice not in the queue) |
-| Reverse approval (`reverse_approval`) | **Missing** |
-| Reopen for review (`reopen`) | **Missing** |
-| Start recovery / Close recovery (`start_recovery`, `close_recovery`) | **Missing** |
-| Bank-detail change: reveal (with a reason), approve, reject | Suppliers → bank-detail wizard |
-| Payment notices: send, discard | Payments → Scheduled payments (**Missing for approvers**: no Payments nav item) |
-| Bank reconciliation: look at the lines | Reconciliation (look only; payers act) |
-| Month-end report: write this month | Reports → Generate report |
-| Month-end report: choose another month, past reports, CSV download | **Missing** |
-| Daily summary (read only) | Reports |
-| Everything a reviewer can do that the server allows approvers | See the reviewer gaps above |
-| Ask | **Missing** |
+| Full view action                                                     | Simple view                                                           |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Approve, approve what arrived, reject, not a duplicate                | Review wizard → Decide                                                |
+| Cancel the invoice while waiting for a decision or failed             | Review wizard → More actions; invoice page → More actions             |
+| Cancel the invoice when approved or payment failed                    | Invoices → All invoices → invoice page → More actions                 |
+| Reverse approval                                                      | Invoice page → More actions                                           |
+| Reopen for review                                                     | Invoice page → More actions                                           |
+| Start recovery / close recovery                                       | Invoice page → More actions                                           |
+| Bank-detail change: reveal (with a reason), approve, reject           | Suppliers → bank-detail wizard                                        |
+| Payment notices: send, discard                                        | Payments → Scheduled payments; Payments → Payment history → Details   |
+| Payments: history and a payment's detail                              | Payments → Payment history                                            |
+| Bank statements and reconciliation: look                              | Reconciliation (lines and Bank statements, look only; payers act)     |
+| Month-end report: write a chosen month, past reports                  | Reports → Month → Generate report; Past reports → Open                |
+| Daily summary (read only)                                             | Reports                                                               |
+| Browse or search all invoices                                         | Invoices → All invoices                                               |
+| Ask                                                                   | "Ask the agent" on every screen; preset questions on an invoice page  |
 
 ## Payer
 
-| Full view action | Simple view |
-|---|---|
-| Schedule payments (`schedule_payment`), incl. after a failed payment | Payments → payment run |
-| Reschedule, Cancel the payment, Record a manual payment | Payments → Scheduled payments |
-| Mark payment failed (`payment_failed`) | **Missing** |
-| Propose new bank details for a supplier with an approved invoice | Payment run → step 2 → Propose bank details |
-| Propose new bank details for any supplier (Suppliers screen) | **Missing**: no Suppliers nav item for payers |
-| Withdraw my bank-detail proposal | Bank-detail wizard (reached from Suppliers: **Missing for payers**) |
-| Payment notices: draft (processing / failed), discard | Discard: Scheduled payments. Draft: **Missing** |
-| Payments history and a payment's detail (bank status, reference) | **Missing**: Scheduled payments lists only those still to go |
-| Bank reconciliation: sample statement, confirm, not this one, leave for later | Reconciliation wizard |
-| Bank reconciliation: upload or paste a real statement | **Missing** |
-| Bank reconciliation: process a statement again (`/statements/:id/rerun`) | **Missing** |
-| Month-end report (the server lets payers write one) | **Missing** |
-| Ask | **Missing** |
-
-## Gaps to close before Full view can be hidden from non-admins
-
-1. **Invoices outside the queue**: browse/search all invoices, and act on approved, paid,
-   rejected or cancelled ones (cancel when approved, reverse approval, reopen, start and close
-   recovery, mark payment failed). One way: a Simple invoice list with a search, opening a
-   read-only summary with the actions the server offers for that invoice.
-2. **Bank statements**: upload or paste a real statement; process one again.
-3. **Payments**: a history of past payments with their detail; draft a payment notice.
-4. **Payment notices for reviewers and approvers**: they have no Payments nav item.
-5. **Suppliers for payers and reviewers**: propose details for any supplier (payer), withdraw a
-   proposal, look at a supplier (reviewer).
-6. **Supplier emails**: Process again.
-7. **Add an invoice**: paste the invoice text.
-8. **Reports**: another month, past reports, CSV; and writing a report for reviewers and
-   payers (the server allows it).
-9. **Ask**: the plain-words question screen.
-
-Some of these may be fine to leave in Full view only (for example Ask, CSV download, or the
-month-end report for reviewers and payers). That is your call: say which gaps must be closed
-and which can stay admin-only, and the restriction is built after that.
+| Full view action                                                    | Simple view                                                                  |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Schedule payments, incl. after a failed payment                      | Payments → Prepare the payment run                                           |
+| Reschedule, cancel the payment, record a manual payment              | Payments → Scheduled payments                                                |
+| Mark payment failed                                                  | Invoices → All invoices → invoice page → More actions                        |
+| Propose new bank details for any supplier                            | Suppliers → Propose new bank details (also from the payment run's warnings) |
+| Withdraw my bank-detail proposal                                     | Suppliers → See or withdraw my proposal                                      |
+| Payment notices: draft ("in progress", "not completed"), discard     | Payments → Payment history → Details                                         |
+| Payments: history and a payment's detail                             | Payments → Payment history                                                   |
+| Bank reconciliation: confirm, not this one, leave for later          | Reconciliation (one line at a time)                                          |
+| Bank statements: upload a file or paste the text; the sample         | Reconciliation → Bank statements                                             |
+| Bank statements: process one again                                   | Reconciliation → Bank statements → Process again                             |
+| Browse or search all invoices                                        | Invoices → All invoices                                                      |
+| Month-end report (the server lets payers write one)                  | Not offered in Simple, as decided (Reports is approver and admin)            |
+| Ask                                                                  | "Ask the agent" on every screen; preset questions on an invoice page         |

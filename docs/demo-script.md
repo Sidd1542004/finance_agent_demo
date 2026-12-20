@@ -45,8 +45,10 @@ Point at, top to bottom:
   invoice."
 - **On the right.** "The problems caught, by value; and for payers and approvers, the bank statement
   and the payments due in the next 7 days."
-- **Simple / Full view** (top bar). "Everything that was there before is still one click away. The
-  choice is remembered for each person."
+- **One screen for everyone.** Rita, Priya and Sam have no Simple / Full switch: everything they do
+  is in Simple mode. Only the administrator (Ada) has the switch, for settings and users.
+- **Ask the agent** (in the top bar, on every screen). "Ask anything about the records; it answers
+  from them and never changes anything."
 
 ### 2:30 to 4:30: add an invoice (Rita)
 
@@ -122,7 +124,10 @@ paying by cheque" on the warnings, schedule and Done steps.
 - Optional: Sam **Reconciliation** (one statement line at a time), Priya **Reports → Generate
   report** (the month-end report, written from this month's records), Rita
   **Invoices → Supplier emails** (a bank-detail request is never answered).
-- Click **Full view** in any window: "All the detailed screens are still here for the finance team."
+- Optional: Rita **Invoices → All invoices**, search *bluegum*, **Open**: the invoice page with its
+  history, **More actions** and the preset questions for **Ask the agent**. Priya on an approved
+  invoice sees Reverse the approval and Reopen; Sam on a scheduled one sees Mark the payment failed.
+- Ada's window: **Full view** shows the administrators' screens (Settings, Users, the mailbox).
 - **Say:** "Every decision went through the same checks as before: who is allowed, the note, the
   history. Only what's on the screen changed."
 
@@ -140,7 +145,8 @@ paying by cheque" on the warnings, schedule and Done steps.
   wait a minute after it arrived, then as the reviewer:
   - **Simple:** it is first in **Invoices to decide**. Open it, choose **Decide**, then **Let the
     agent read it**, then **Confirm**.
-  - **Full view:** open the invoice and press **Process again**.
+  - Or **Invoices → All invoices**, status *Waiting for a decision*, open it, **More actions →
+    Process again**.
 
 ## Optional: an invoice by email (Rita, about 1 minute)
 

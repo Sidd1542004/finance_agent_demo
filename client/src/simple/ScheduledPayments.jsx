@@ -9,7 +9,7 @@ import { PAYMENT_ACTIONS, money } from './flows.js';
 // approval (approvers and administrators send them, as on the Payments screen).
 // Everything goes through the existing endpoints, unchanged.
 
-export default function ScheduledPayments({ user, onError, onExit, onRunPayments }) {
+export default function ScheduledPayments({ user, onError, onExit, onRunPayments, onHistory }) {
   const [list, setList] = useState(null);
   const [notices, setNotices] = useState({ items: [] });
   const [open, setOpen] = useState(null); // { payment, detail }
@@ -102,7 +102,16 @@ export default function ScheduledPayments({ user, onError, onExit, onRunPayments
       <button type="button" className="link wizard-exit" onClick={onExit}>
         ← Back to my tasks
       </button>
-      <h1>Scheduled payments</h1>
+      <div className="cc-hello">
+        <h1>Scheduled payments</h1>
+        {onHistory && (
+          <div className="cc-hello-actions">
+            <button type="button" className="cc-btn" onClick={onHistory}>
+              Payment history
+            </button>
+          </div>
+        )}
+      </div>
       {message && (
         <p className={message.ok ? 'banner banner-ok' : 'banner'} role={message.ok ? 'status' : 'alert'}>
           {message.text}

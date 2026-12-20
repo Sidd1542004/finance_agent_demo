@@ -191,9 +191,9 @@ It resets the data, so only use it on a demo.
 After sign-in everyone lands on Simple mode's dashboard ("Command centre"), built from
 `GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part):
 
-- **Navigation by role**: Dashboard for everyone; Invoices (reviewer, approver), Payments
-  (payer), Suppliers (approver, admin), Reconciliation (payer, approver), Reports (approver,
-  admin). Each opens its Simple-mode page or wizard (below).
+- **Navigation by role**: Dashboard and Suppliers for everyone (reviewers read only);
+  Invoices (reviewer, approver, payer); Payments (payer, approver); Reconciliation (payer,
+  approver); Reports (approver, admin). Each opens its Simple-mode page or wizard (below).
 - **Four key figures**: overdue (amount, count, oldest due date); decisions waiting for you,
   split into ready (the agent found nothing) and need a look; problems caught before payment
   (distinct invoices and their value in the busiest 30 days of the last 90); and handled by
@@ -247,6 +247,41 @@ shows the latest, and never retries with other values.
 
 Tests: `server/test/simpleWizards.test.js` (each wizard's calls: main path, a 409, the wrong
 role, audit entries) and `client/test/flows.test.js` (what each step shows).
+
+## Simple mode covers everything; Full view is for administrators
+
+Everything a reviewer, approver or payer can do lives in Simple mode
+([docs/simple-view-checklist.md](docs/simple-view-checklist.md) maps each Full-view action to
+its Simple screen), so only administrators see the **Simple / Full** switch. For everyone
+else Simple is forced: `?view=full` and a saved Full preference both bring them to the
+dashboard, and the "Something else? Open the full invoice screen" link becomes "Open the
+invoice page". This is a presentation choice: every endpoint keeps its own role check.
+
+- **Invoices** (reviewer, approver, payer): the person's queue, then **All invoices**,
+  searchable by number or supplier and filtered by status. Each opens an **invoice page**: the
+  state sentence, the problems, the documents, the history, a Review button when it is in the
+  person's queue, and **More actions**: whatever the server allows now (reverse approval,
+  reopen, cancel, mark the payment failed, start and close recovery, edit fields, link a PO,
+  process again), each with its note rule.
+- **Ask the agent**: a button in the top bar of every Simple screen opens the existing Ask panel (read-only,
+  scoped to the person by the server); an invoice page offers preset questions.
+- **Add an invoice**: a file, **pasted text**, a sample, or the mailbox.
+- **Bank statements** (*Reconciliation*): payers upload a file or paste the text, and process
+  again one that could not be reconciled; approvers look.
+- **Payments**: **Payment history** (payers and approvers) with each payment's detail; payers
+  draft notices to the supplier, approvers send or discard them. Reviewers get no payment
+  notices.
+- **Suppliers**: every role lists them (no bank details for reviewers); payers and
+  administrators propose details for any supplier, and the proposer can withdraw.
+- **Supplier emails**: **Process again** on an email that failed or waits for a person.
+- **Reports** (approver, admin): a month picker and the past reports.
+
+Left in Full view for administrators: Settings, Users, the mailbox connection, Agent runs, the
+raw audit log and the report CSV download.
+
+Tests: `server/test/simpleCoverage.test.js` (the endpoints behind each new page, per role,
+and the admin-only endpoints refusing everyone else) and `client/test/browse.test.js` (the
+filters, the actions offered, the notices, the forced Simple view).
 
 ## Demo script
 

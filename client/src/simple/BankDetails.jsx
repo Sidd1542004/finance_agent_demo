@@ -32,8 +32,13 @@ function Rows({ details }) {
   );
 }
 
+// Every role sees the list (GET /api/suppliers); the server hides bank details from
+// reviewers, who only read it. Payers and administrators propose details for any
+// supplier; the proposer can withdraw, an approver or administrator decides.
 export function SuppliersPage({ user, onError, onExit, go }) {
   const [items, setItems] = useState(null);
+  const [search, setSearch] = useState('');
+  const readOnly = !hasRole(user, 'payer', 'approver', 'admin');
   useEffect(() => {
     api
       .suppliers()
@@ -47,34 +52,54 @@ export function SuppliersPage({ user, onError, onExit, go }) {
         ← Back to my tasks
       </button>
       <h1>Suppliers</h1>
-      <p className="hint">Bank details here are simulated. A change proposed by one person is approved by another before anyone can be paid.</p>
+      <p className="hint">
+        {readOnly
+          ? 'The suppliers on file and whether their bank details are verified. Bank details are not shown to reviewers.'
+          : 'Bank details here are simulated. A change proposed by one person is approved by another before anyone can be paid.'}
+      </p>
       <section className="cc-card">
+        <label className="browse-filters">
+          <span className="field-label">Search by name or ABN</span>
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </label>
         <ul className="cc-list flow-list">
-          {items.map((s) => {
-            const rights = bankChangeRights(s, user);
-            const st = STATE[s.state] || STATE.unverified;
-            return (
-              <li key={s.abn}>
-                <span>
-                  <strong>{s.name}</strong>
-                  <br />
-                  <span className="cc-muted">ABN {fmtAbn(s.abn)}</span> <span className={`cc-chip cc-chip-${st.tone}`}>{st.label}</span>
-                </span>
-                <span className="cc-list-right">
-                  {s.pending && (
-                    <button type="button" className="cc-btn cc-btn-small cc-btn-primary" onClick={() => go({ screen: 'bank-change', abn: s.abn })}>
-                      {rights.canApprove ? 'Check the change' : 'See the change'}
-                    </button>
-                  )}
-                  {rights.canPropose && (
-                    <button type="button" className="cc-btn cc-btn-small" onClick={() => go({ screen: 'propose-bank', abn: s.abn })}>
-                      Propose new bank details
-                    </button>
-                  )}
-                </span>
-              </li>
-            );
-          })}
+          {items
+            .filter((s) => {
+              const q = search.trim().toLowerCase().replace(/\s+/g, '');
+              return (
+                !q ||
+                String(s.name || '')
+                  .toLowerCase()
+                  .replace(/\s+/g, '')
+                  .includes(q) ||
+                String(s.abn).includes(q)
+              );
+            })
+            .map((s) => {
+              const rights = bankChangeRights(s, user);
+              const st = STATE[s.state] || STATE.unverified;
+              return (
+                <li key={s.abn}>
+                  <span>
+                    <strong>{s.name}</strong>
+                    <br />
+                    <span className="cc-muted">ABN {fmtAbn(s.abn)}</span> <span className={`cc-chip cc-chip-${st.tone}`}>{st.label}</span>
+                  </span>
+                  <span className="cc-list-right">
+                    {s.pending && !readOnly && (
+                      <button type="button" className="cc-btn cc-btn-small cc-btn-primary" onClick={() => go({ screen: 'bank-change', abn: s.abn })}>
+                        {rights.canApprove ? 'Check the change' : rights.mine ? 'See or withdraw my proposal' : 'See the change'}
+                      </button>
+                    )}
+                    {rights.canPropose && (
+                      <button type="button" className="cc-btn cc-btn-small" onClick={() => go({ screen: 'propose-bank', abn: s.abn })}>
+                        Propose new bank details
+                      </button>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
         </ul>
       </section>
     </div>

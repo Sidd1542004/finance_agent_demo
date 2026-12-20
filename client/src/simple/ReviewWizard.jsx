@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { money, day, STATUS } from '../format.js';
 import { Wizard } from './wizard.js';
-import { checkSentence, statusSentence, RERUN_UNREAD } from './plain.js';
-import { splitChecks, decideOptions, suggestedNote, noteReady, quantityRows, isConflict, remainingAfter, stateSentence, nextInQueue, notReadYet } from './review.js';
-import { Disputes, Documents, EditFields, editableFrom } from '../views/Invoices.jsx';
-import { moreActions, historyLine } from './flows.js';
+import { statusSentence, RERUN_UNREAD } from './plain.js';
+import { InvoiceFindings } from './InvoiceFindings.jsx';
+import { decideOptions, suggestedNote, noteReady, isConflict, remainingAfter, nextInQueue } from './review.js';
+import { Disputes, EditFields, editableFrom } from '../views/Invoices.jsx';
+import { moreActions } from './flows.js';
 
 // "Review an invoice": what the agent found, decide, add a note, done. Every
 // decision goes through the existing actions endpoint (POST
@@ -22,7 +22,6 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const id = route.id;
   const [detail, setDetail] = useState(null);
   const [state, setState] = useState(null);
-  const [showPassed, setShowPassed] = useState(false);
   const [choice, setChoice] = useState(null);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -30,7 +29,6 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const [remaining, setRemaining] = useState(null);
   const [queue, setQueue] = useState([]); // this person's invoices to decide, in order (for "Skip")
   const [history, setHistory] = useState([]); // the invoice's audit trail
-  const [showHistory, setShowHistory] = useState(false);
   const [fields, setFields] = useState({}); // Edit fields
   const [poNumber, setPoNumber] = useState(''); // Link a purchase order
   useEffect(() => {
@@ -103,9 +101,6 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
   const inv = detail.invoice;
   const e = inv.extracted || {};
   const title = `Review ${e.invoiceNumber || 'invoice'}${e.vendorName ? ` from ${e.vendorName}` : ''}`;
-  const { problems, passed } = splitChecks(inv.checks || []);
-  const rows = quantityRows(inv);
-  const unread = notReadYet(detail);
 
   let nav;
   if (step === 1) nav = { next: { label: 'Decide', onClick: () => to(2) } };
@@ -143,90 +138,7 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
               This invoice changed; here’s the latest. {changed}
             </p>
           )}
-          {unread ? (
-            <>
-              <p className="review-sentence">The agent has not read this invoice yet.</p>
-              <p className="review-unread" role="note">
-                It arrived ({inv.source?.filename || 'a file'}), but it stopped before the agent started, so nothing has been checked. Choose Decide, then “{RERUN_UNREAD.label}”.
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="review-sentence">{stateSentence(state.state)}</p>
-              <p className="hint">
-                {money(e.total, e.currency || 'AUD')}
-                {e.dueDate ? `, due ${day(e.dueDate)}` : ''}. {statusSentence(inv.status)}
-              </p>
-            </>
-          )}
-          {unread ? null : problems.length ? (
-            <ul className="review-problems" aria-label="Problems">
-              {problems.map((c) => (
-                <li key={c.id}>{checkSentence(c)}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="review-ok">The agent found no problems.</p>
-          )}
-          {detail.documents && <Documents invoiceId={inv._id} documents={detail.documents} />}
-          {rows.length > 0 && (
-            <div className="review-table">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Ordered</th>
-                    <th>Delivered</th>
-                    <th>Billed</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.item} className={r.differs ? 'review-differs' : undefined}>
-                      <td>
-                        {r.item}
-                        {r.priceDiffers ? ` (billed ${money(r.billedPrice)} each, PO ${money(r.poPrice)})` : ''}
-                      </td>
-                      <td>{r.ordered}</td>
-                      <td>{r.delivered}</td>
-                      <td>{r.billed}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {history.length > 0 && (
-            <div>
-              <button className="link review-toggle" aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
-                {showHistory ? 'Hide the history' : `History (${history.length})`}
-              </button>
-              {showHistory && (
-                <ol className="review-history" aria-label="History">
-                  {history.map((h, i) => (
-                    <li key={h._id || i}>
-                      {historyLine(h, Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label])))}
-                      {h.reason ? <span className="hint"> Note: {h.reason}</span> : null}
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-          )}
-          {passed.length > 0 && (
-            <div>
-              <button className="link review-toggle" aria-expanded={showPassed} onClick={() => setShowPassed((v) => !v)}>
-                {showPassed ? 'Hide the checks that passed' : `Show checks that passed (${passed.length})`}
-              </button>
-              {showPassed && (
-                <ul className="review-passed">
-                  {passed.map((c) => (
-                    <li key={c.id}>{checkSentence(c)}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
+          <InvoiceFindings detail={detail} state={state} history={history} unreadHint={`Choose Decide, then “${RERUN_UNREAD.label}”.`} />
         </div>
       )}
 
@@ -287,9 +199,15 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
               </div>
             </fieldset>
           )}
-          <button className="link review-full" onClick={() => onOpenFull({ tab: 'invoices', invoiceId: inv._id })}>
-            Something else? Open the full invoice screen
-          </button>
+          {onOpenFull ? (
+            <button className="link review-full" onClick={() => onOpenFull({ tab: 'invoices', invoiceId: inv._id })}>
+              Something else? Open the full invoice screen
+            </button>
+          ) : (
+            <button className="link review-full" onClick={() => go({ screen: 'invoice', id: inv._id })}>
+              Something else? Open the invoice page
+            </button>
+          )}
         </div>
       )}
 

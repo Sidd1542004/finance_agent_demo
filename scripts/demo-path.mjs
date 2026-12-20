@@ -19,7 +19,11 @@
 //   payer:    the payment run (4 steps), scheduled payments, reconciliation; approver Reports
 //             (Generate report);
 //             reviewer supplier emails, the review wizard's History and More actions
+//   then:     the invoices page (search, status), an invoice page (More actions, Ask presets), Ask from any
+//             screen, suppliers read-only (reviewer), pasting an invoice, Process again on an email,
+//             payment history and reports (approver), statements and suppliers (payer)
 //   admin:    Add an invoice -> Check the mailbox now (one email: imported and read), again (No new invoices)
+//   every role: only the administrator sees the Simple / Full switch; ?view=full brings others to Simple
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,6 +100,15 @@ for (const [who, email] of [
   const rows = await page.locator('.cc-table tbody tr').count();
   console.log(`dashboard ${who}: nav [${nav}], ${rows} decision rows`);
   await shot(page, `dashboard-${who}`);
+  // Full view is for administrators: only they see the switch; ?view=full brings anyone else to Simple.
+  const switches = await page.locator('.view-switch').count();
+  if ((who === 'admin') !== (switches === 1)) problems.push(`${who}: ${switches} Simple / Full switch(es)`);
+  if (who !== 'admin') {
+    await page.goto(`${BASE}/?view=full`);
+    await page.locator('.simple-home h1').waitFor();
+    if (await page.locator('.view-switch').count()) problems.push(`${who}: the switch shows after ?view=full`);
+    console.log(`${who}: ?view=full -> ${new URL(page.url()).search}`);
+  }
   await page.context().close();
 }
 
@@ -292,6 +305,83 @@ await rita2.locator('.wizard-nav').getByRole('button', { name: 'Decide' }).click
 await atStep(rita2, 'Step 2 of 4', 'Decide');
 await rita2.locator('.review-more').scrollIntoViewIfNeeded();
 await shot(rita2, 'review-more-actions');
+
+// ----- Simple covers the rest: the invoices page, an invoice page, Ask, pasting an invoice -----
+await rita2.locator('.cc-nav-item', { hasText: 'Invoices' }).click();
+await rita2.getByRole('heading', { name: 'All invoices' }).waitFor();
+await rita2.locator('.browse-list li').first().waitFor();
+await shot(rita2, 'invoices-all');
+await rita2.getByLabel('Search by number or supplier').fill('bluegum');
+await rita2.locator('.browse-list li').first().waitFor();
+console.log('search bluegum:', (await rita2.locator('.browse-list li').allInnerTexts()).map((x) => x.replace(/\n+/g, ' ')).join(' | '));
+await shot(rita2, 'invoices-search');
+await rita2.getByLabel('Search by number or supplier').fill('');
+await rita2.getByLabel('Status').selectOption('waiting');
+await rita2.locator('.browse-list li').first().getByRole('button', { name: 'Open' }).click();
+await rita2.getByRole('heading', { name: 'More actions' }).waitFor();
+await shot(rita2, 'invoice-page-reviewer');
+await rita2.locator('.ask-presets button').first().click();
+await rita2.locator('.ask-question').waitFor();
+await rita2.waitForTimeout(3000);
+await shot(rita2, 'invoice-page-ask');
+await rita2.getByRole('button', { name: 'Ask the agent' }).click();
+await rita2.locator('.ask-drawer').waitFor();
+await shot(rita2, 'ask-from-any-screen');
+await rita2.getByRole('button', { name: 'Close' }).click();
+await rita2.locator('.cc-nav-item', { hasText: 'Suppliers' }).click();
+await rita2.getByRole('heading', { name: 'Suppliers' }).waitFor();
+if (await rita2.getByRole('button', { name: /Propose|Check the change|See the change/ }).count()) problems.push('reviewer: suppliers page offers a change');
+await shot(rita2, 'suppliers-reviewer-read-only');
+await rita2.goto(`${BASE}/?view=simple&screen=add`);
+await atStep(rita2, 'Step 1 of 3', 'Choose an invoice');
+await rita2
+  .locator('#simple-paste-text')
+  .fill(
+    'TAX INVOICE\nCoastal Print Services\nABN 12 345 678 901\nInvoice number: CPS-0412\nInvoice date: 2026-12-18\nDue date: 2027-01-17\nBusiness cards, 500 x 2 @ 45.00 = 90.00\nSubtotal: 90.00\nGST: 9.00\nTotal: 99.00 AUD',
+  );
+await shot(rita2, 'add-paste-text');
+await rita2.getByRole('button', { name: 'Add this text' }).click();
+await rita2.getByRole('button', { name: 'See the result' }).waitFor({ timeout: 90000 });
+await rita2.getByRole('button', { name: 'See the result' }).click();
+await atStep(rita2, 'Step 3 of 3', 'The result');
+await shot(rita2, 'add-paste-result');
+// Supplier emails: Process again.
+await rita2.goto(`${BASE}/?view=simple&screen=emails`);
+await rita2.getByRole('button', { name: /Asks to change bank details/ }).click();
+await atStep(rita2, 'Step 1 of 4', 'What they asked');
+await rita2.getByRole('button', { name: /^Process again/ }).click();
+await rita2.getByText('Processed again').waitFor({ timeout: 60000 });
+await shot(rita2, 'email-process-again');
+
+// Approver: an approved invoice's More actions (nothing is done), payment history, reports.
+await priya2.locator('.cc-nav-item', { hasText: 'Invoices' }).click();
+await priya2.getByRole('heading', { name: 'All invoices' }).waitFor();
+await priya2.getByLabel('Status').selectOption('paying');
+await priya2.locator('.browse-list li').first().getByRole('button', { name: 'Open' }).click();
+await priya2.getByRole('heading', { name: 'More actions' }).waitFor();
+console.log('approver More actions:', (await priya2.locator('.flow-buttons-column button').allTextContents()).join(' | '));
+await shot(priya2, 'invoice-page-approver-more-actions');
+await priya2.locator('.cc-nav-item', { hasText: 'Payments' }).click();
+await priya2.getByRole('heading', { name: 'Scheduled payments' }).waitFor();
+await priya2.getByRole('button', { name: 'Payment history' }).click();
+await priya2.getByRole('heading', { name: 'Payment history' }).waitFor();
+await priya2.getByLabel('Status').selectOption('queued');
+await priya2.locator('.flow-list li').first().waitFor();
+await priya2.locator('.flow-list li').first().getByRole('button', { name: 'Details' }).click();
+await priya2.locator('#ph-detail').filter({ hasNotText: 'Details' }).waitFor();
+await shot(priya2, 'payment-history-approver');
+await priya2.locator('.cc-nav-item', { hasText: 'Reports' }).click();
+await priya2.getByRole('heading', { name: 'Past reports' }).waitFor();
+await shot(priya2, 'reports-month-and-past');
+
+// Payer: bank statements (upload or paste, process again) and suppliers.
+await sam.locator('.cc-nav-item', { hasText: 'Reconciliation' }).click();
+await sam.getByRole('heading', { name: 'Bank statements' }).waitFor();
+await sam.getByRole('heading', { name: 'Bank statements' }).scrollIntoViewIfNeeded();
+await shot(sam, 'statements-payer');
+await sam.locator('.cc-nav-item', { hasText: 'Suppliers' }).click();
+await sam.getByRole('heading', { name: 'Suppliers' }).waitFor();
+await shot(sam, 'suppliers-payer');
 
 // ----- administrator: Check the mailbox now (the simulated mailbox) -----
 // One email arrives with an invoice PDF; the check imports it and the agent reads it.

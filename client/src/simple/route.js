@@ -7,9 +7,11 @@ export const SCREENS = [
   'home',
   'add',
   'review',
-  'invoices', // the invoices page: the queue, adding, supplier emails
+  'invoices', // the invoices page: the queue, then every invoice (search, status)
+  'invoice', // one invoice's page: findings, history, More actions (id)
   'payments', // the payment run wizard
   'scheduled', // scheduled payments: reschedule, cancel, record, notices
+  'payment-history', // every payment by status, with its detail and notices
   'suppliers', // suppliers and their bank details
   'bank-change', // a bank-detail change waiting for approval (abn)
   'propose-bank', // propose new bank details (abn)
@@ -18,9 +20,9 @@ export const SCREENS = [
   'reconcile', // bank reconciliation, one line at a time
   'reports', // the month-end report and the daily summary
 ];
-const NEEDS_ID = ['review', 'email'];
+const NEEDS_ID = ['review', 'email', 'invoice'];
 const NEEDS_ABN = ['bank-change', 'propose-bank'];
-const KEEPS_ID = ['review', 'add', 'email'];
+const KEEPS_ID = ['review', 'add', 'email', 'invoice'];
 
 /** The Simple mode route in a query string: { screen, id, step, abn?, source? } (step counts from 1). */
 export function parseRoute(search) {

@@ -10,7 +10,7 @@ import { money } from '../format.js';
 // through the existing endpoints (POST /api/invoices, reviewer role, CSRF; the
 // mailbox through "Sync inbox now", administrators); nothing here decides anything.
 const steps = (mailbox) => [
-  { key: 'choose', title: 'Choose an invoice', hint: mailbox ? 'A file, a sample, or the mailbox' : 'Upload a file or pick a sample' },
+  { key: 'choose', title: 'Choose an invoice', hint: mailbox ? 'A file, pasted text, a sample, or the mailbox' : 'A file, pasted text or a sample' },
   { key: 'check', title: 'The agent checks it', hint: 'Its steps, as it records them' },
   { key: 'result', title: 'The result', hint: 'What it found, in one sentence' },
 ];
@@ -44,6 +44,7 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
   const [checking, setChecking] = useState(false); // the mailbox check is running
   const [shown, setShown] = useState(0);
   const fileRef = useRef(null);
+  const [text, setText] = useState(''); // Or paste the invoice text
   const step = route.step;
   const mayCheck = canCheckMailbox(user);
 
@@ -176,6 +177,18 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
               Add this file
             </button>
           </div>
+          <section className="simple-paste" aria-labelledby="simple-paste-title">
+            <h2 className="simple-section" id="simple-paste-title">
+              Or paste the invoice text
+            </h2>
+            <label className="field-label" htmlFor="simple-paste-text">
+              The invoice, as text (copied from an email or a document)
+            </label>
+            <textarea id="simple-paste-text" rows={5} maxLength={50000} value={text} disabled={working} onChange={(e) => setText(e.target.value)} />
+            <button className="btn btn-outline wizard-btn" disabled={working || !text.trim()} onClick={() => add(() => api.processText(text.trim()))}>
+              Add this text
+            </button>
+          </section>
           {mayCheck && (
             <section className="simple-mailbox" aria-labelledby="simple-mailbox-title">
               <h2 className="simple-section" id="simple-mailbox-title">

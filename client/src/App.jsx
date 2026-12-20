@@ -15,6 +15,8 @@ import Login from './views/Login.jsx';
 import SimpleApp from './simple/SimpleApp.jsx';
 import { viewInAddress, rememberedView, rememberView } from './simple/route.js';
 import { SimpleNav, roleLabel, initials, navKeyFor } from './simple/dashboard.js';
+import { effectiveView, mayUseFullView } from './simple/browse.js';
+import { AskButton } from './simple/AskPanel.jsx';
 
 // The Finance Operations Agent's workflows. `admin`: shown to administrators only.
 const TABS = [
@@ -129,24 +131,29 @@ export default function App() {
       setView(null);
       return;
     }
-    setView(viewInAddress(window.location.search) || rememberedView(userId) || 'simple');
+    // Full view is for administrators: everyone else gets Simple, whatever the address
+    // (?view=full) or a saved preference says. The server still checks every role.
+    setView(effectiveView(session.user, { asked: viewInAddress(window.location.search), remembered: rememberedView(userId) }));
   }, [userId]);
+  const fullAllowed = mayUseFullView(session?.user);
   const chooseView = useCallback(
     (next) => {
+      if (next === 'full' && !fullAllowed) return;
       setView(next);
       if (userId) rememberView(userId, next);
       if (next === 'full') window.history.replaceState(null, '', window.location.pathname);
     },
-    [userId],
+    [userId, fullAllowed],
   );
   // A task in Simple mode that has no wizard opens its existing screen in Full view.
   const openFull = useCallback(
     ({ tab: target, invoiceId = null }) => {
+      if (!fullAllowed) return;
       chooseView('full');
       setOpenInvoiceId(invoiceId);
       setTab(target || 'invoices');
     },
-    [chooseView],
+    [chooseView, fullAllowed],
   );
 
   const loadDemo = () => {
@@ -209,6 +216,16 @@ export default function App() {
           <span className="brand-name">Finance Operations Agent</span>
           {simple && <SimpleNav user={user} active={navKeyFor(simpleScreen)} onPick={pickNav} />}
           <div className="topbar-right">
+            {/* Ask the agent, on every Simple screen: in the top bar, so it never covers the page. */}
+            {simple && (
+              <AskButton
+                onError={setError}
+                openInvoice={(id) => {
+                  window.history.pushState(null, '', `?view=simple&screen=invoice&id=${id}`);
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }}
+              />
+            )}
             {health && (
               <span
                 className={`reader reader-${health.reader.mode}`}
@@ -232,7 +249,7 @@ export default function App() {
                 </button>
               </>
             )}
-            {user && !noRole && view && (
+            {user && !noRole && view && fullAllowed && (
               <span className="view-switch" role="group" aria-label="View">
                 <button className="btn btn-on-navy" aria-pressed={view === 'simple'} onClick={() => chooseView('simple')}>
                   Simple

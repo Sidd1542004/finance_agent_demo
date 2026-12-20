@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { hasRole } from '../format.js';
-import { Dashboard, Decisions } from './dashboard.js';
+import { Dashboard } from './dashboard.js';
 import AddWizard from './AddWizard.jsx';
 import ReviewWizard from './ReviewWizard.jsx';
 import PaymentRunWizard from './PaymentRunWizard.jsx';
@@ -10,6 +9,9 @@ import { SuppliersPage, BankChangeWizard, ProposeBankWizard } from './BankDetail
 import { EmailsPage, EmailWizard } from './SupplierEmails.jsx';
 import { ReconcileWizard, ReportsPage } from './Reconcile.jsx';
 import { parseRoute, routeSearch } from './route.js';
+import { InvoicesPage, InvoicePage } from './InvoicesBrowse.jsx';
+import PaymentHistory from './PaymentHistory.jsx';
+import { mayUseFullView } from './browse.js';
 
 // Simple mode: the dashboard (the person's tasks and figures), then one
 // step-by-step screen per job. Every decision still goes through the existing
@@ -24,33 +26,6 @@ const TASK_SCREEN = {
   bankChanges: { screen: 'suppliers' },
   bankLines: { screen: 'reconcile' },
 };
-
-function InvoicesPage({ data, user, onReview, onAdd, onEmails, onExit }) {
-  const rows = data?.dashboard?.decisions || [];
-  return (
-    <div className="flow-page cc">
-      <button type="button" className="link wizard-exit" onClick={onExit}>
-        ← Back to my tasks
-      </button>
-      <div className="cc-hello">
-        <h1>Invoices</h1>
-        <div className="cc-hello-actions">
-          {hasRole(user, 'reviewer') && (
-            <button type="button" className="cc-btn" onClick={onEmails}>
-              Supplier emails
-            </button>
-          )}
-          {hasRole(user, 'reviewer') && (
-            <button type="button" className="cc-btn cc-btn-primary" onClick={onAdd}>
-              Add an invoice
-            </button>
-          )}
-        </div>
-      </div>
-      <Decisions rows={rows} onReview={onReview} onReviewAll={() => rows[0] && onReview(rows[0].id)} />
-    </div>
-  );
-}
 
 export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => {} }) {
   const [route, setRoute] = useState(() => parseRoute(window.location.search));
@@ -96,18 +71,24 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
       if (first) review(first);
       return;
     }
-    if (card.key === 'supplierQueries' && card.open?.invoiceId) return review(card.open.invoiceId);
+    if (card.key === 'supplierQueries') return go(card.open?.invoiceId ? { screen: 'invoice', id: card.open.invoiceId } : { screen: 'invoices' });
     if (TASK_SCREEN[card.key]) return go(TASK_SCREEN[card.key]);
-    onOpenFull(card.open);
+    // Every task has a Simple screen; Full view only for administrators.
+    if (mayUseFullView(user)) onOpenFull(card.open);
+    else home();
   };
 
   const common = { route, go, user, onError, onExit: home };
   const s = route.screen;
   let body;
-  if (s === 'review') body = <ReviewWizard key={route.id} {...common} onOpenFull={onOpenFull} />;
+  const openInvoice = (id) => go({ screen: 'invoice', id });
+  if (s === 'review') body = <ReviewWizard key={route.id} {...common} onOpenFull={mayUseFullView(user) ? onOpenFull : null} />;
+  else if (s === 'invoice') body = <InvoicePage key={route.id} {...common} onExit={() => go({ screen: 'invoices' })} onReview={review} />;
   else if (s === 'add') body = <AddWizard {...common} onReview={review} />;
   else if (s === 'payments') body = <PaymentRunWizard {...common} />;
-  else if (s === 'scheduled') body = <ScheduledPayments user={user} onError={onError} onExit={home} onRunPayments={() => go({ screen: 'payments' })} />;
+  else if (s === 'scheduled')
+    body = <ScheduledPayments user={user} onError={onError} onExit={home} onRunPayments={() => go({ screen: 'payments' })} onHistory={() => go({ screen: 'payment-history' })} />;
+  else if (s === 'payment-history') body = <PaymentHistory user={user} onError={onError} onExit={home} onScheduled={() => go({ screen: 'scheduled' })} />;
   else if (s === 'suppliers') body = <SuppliersPage user={user} onError={onError} onExit={home} go={go} />;
   else if (s === 'bank-change') body = <BankChangeWizard key={route.abn} {...common} />;
   else if (s === 'propose-bank') body = <ProposeBankWizard key={route.abn} {...common} />;
@@ -117,7 +98,9 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
   else if (s === 'reports') body = <ReportsPage user={user} onError={onError} onExit={home} />;
   else if (!tasks) body = <p className="hint">Loading your tasks…</p>;
   else if (s === 'invoices')
-    body = <InvoicesPage data={tasks} user={user} onReview={review} onAdd={() => go({ screen: 'add' })} onEmails={() => go({ screen: 'emails' })} onExit={home} />;
+    body = (
+      <InvoicesPage data={tasks} user={user} onReview={review} onOpen={openInvoice} onAdd={() => go({ screen: 'add' })} onEmails={() => go({ screen: 'emails' })} onExit={home} />
+    );
   else
     body = (
       <Dashboard

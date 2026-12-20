@@ -166,6 +166,24 @@ export function EmailWizard({ route, go, user, onError, onExit }) {
       setBusy(false);
     }
   };
+  // Process again (reviewers; the server allows it for failed emails and ones waiting for a person).
+  const canRerun = canAct && ['failed', 'needs_person'].includes(q.status);
+  const rerun = async () => {
+    setBusy(true);
+    setChanged(null);
+    try {
+      await api.rerunQuery(q._id);
+      await load();
+      setChanged('Processed again: this is the agent’s new reading.');
+    } catch (err) {
+      if (err.status === 409) {
+        await load();
+        setChanged(err.message);
+      } else onError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
   // The known supplier's bank-detail check (it says when no change is waiting), or the list.
   const bankScreen = () => go(q.supplier?.abn ? { screen: 'bank-change', abn: q.supplier.abn } : { screen: 'suppliers' });
 
@@ -188,6 +206,11 @@ export function EmailWizard({ route, go, user, onError, onExit }) {
             </p>
           )}
           <p className="review-sentence">{emailSentence(q)}</p>
+          {canRerun && (
+            <button type="button" className="link review-full" disabled={busy} onClick={rerun}>
+              Process again: the agent reads this email again
+            </button>
+          )}
           {reasons.length > 0 && (
             <ul className="review-problems" aria-label="Problems">
               {reasons.map((r) => (
