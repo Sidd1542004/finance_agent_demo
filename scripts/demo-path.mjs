@@ -15,8 +15,9 @@
 //   reviewer: Home -> Add an invoice (sample) -> Review SCP-7731 -> Ask the supplier -> Send (outbox)
 //             -> review HOS-10517 -> Put on hold (hold is a reviewer action)
 //   approver: Home -> review BG-2026-0914 (the clean, large invoice) -> Approve
-//   payer:    propose Bluegum's bank details; approver checks and approves them; payer runs the
-//             payment run (4 steps), scheduled payments, reconciliation; approver Reports;
+//   admin:    propose Bluegum's bank details (payer/admin only); approver checks and approves them;
+//   payer:    the payment run (4 steps), scheduled payments, reconciliation; approver Reports
+//             (Generate report);
 //             reviewer supplier emails, the review wizard's History and More actions
 //   admin:    Add an invoice -> Check the mailbox now (one email: imported and read), again (No new invoices)
 import { chromium } from 'playwright';
@@ -169,20 +170,22 @@ await shot(priya, 'review-bg-done');
 const sam = await signIn('sam@demo.example');
 console.log('payer tasks:', (await sam.locator('.cc-task').allTextContents()).join(' | '));
 await shot(sam, 'payer-home');
-// Propose new bank details (payer): Bluegum is not verified.
-await sam.goto(`${BASE}/?view=simple&screen=propose-bank&abn=36600733916`);
-await atStep(sam, 'Step 1 of 3', 'The new details');
-await sam.getByLabel('Account name').fill('Bluegum IT Services (SIMULATED)');
-await sam.getByLabel('BSB').fill('999-003');
-await sam.getByLabel('Account number').fill('33916001');
-await shot(sam, 'propose-1-details');
-await sam.getByRole('button', { name: 'Where they came from' }).click();
-await atStep(sam, 'Step 2 of 3', 'Where they came from');
-await sam.locator('textarea').first().fill('Confirmed by phone with Bluegum accounts on the number in our records.');
-await shot(sam, 'propose-2-source');
-await sam.getByRole('button', { name: 'Submit for approval' }).click();
-await atStep(sam, 'Step 3 of 3', 'Submitted');
-await shot(sam, 'propose-3-submitted');
+// Propose new bank details: Bluegum is not verified. Ada (admin) proposes them; proposing is
+// for payers and admins, and someone else (Priya) approves.
+const adaBank = await signIn('ada@demo.example');
+await adaBank.goto(`${BASE}/?view=simple&screen=propose-bank&abn=36600733916`);
+await atStep(adaBank, 'Step 1 of 3', 'The new details');
+await adaBank.getByLabel('Account name').fill('Bluegum IT Services (SIMULATED)');
+await adaBank.getByLabel('BSB').fill('999-003');
+await adaBank.getByLabel('Account number').fill('33916001');
+await shot(adaBank, 'propose-1-details');
+await adaBank.getByRole('button', { name: 'Where they came from' }).click();
+await atStep(adaBank, 'Step 2 of 3', 'Where they came from');
+await adaBank.locator('textarea').first().fill('Confirmed by phone with Bluegum accounts on the number in our records.');
+await shot(adaBank, 'propose-2-source');
+await adaBank.getByRole('button', { name: 'Submit for approval' }).click();
+await atStep(adaBank, 'Step 3 of 3', 'Submitted');
+await shot(adaBank, 'propose-3-submitted');
 
 // ----- approver: the bank-detail check, reports -----
 const priya2 = await signIn('priya@demo.example');
@@ -249,6 +252,11 @@ await priya2.locator('.cc-nav-item', { hasText: 'Reports' }).click();
 await priya2.getByRole('heading', { name: 'Reports' }).waitFor();
 await priya2.getByRole('heading', { name: 'Daily summary' }).waitFor();
 await shot(priya2, 'reports');
+// Generate report: the existing month-end report service (POST /api/reports).
+await priya2.getByRole('button', { name: 'Generate report' }).click();
+await priya2.locator('.flow-dl').waitFor({ timeout: 120000 });
+console.log('month-end report:', (await priya2.locator('#rp-month').innerText()).trim());
+await shot(priya2, 'reports-generated');
 
 // ----- reviewer: supplier emails, More actions and History -----
 const rita2 = await signIn('rita@demo.example');

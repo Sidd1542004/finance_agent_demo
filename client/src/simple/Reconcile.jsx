@@ -154,9 +154,22 @@ export function ReconcileWizard({ user, onError, onExit }) {
   );
 }
 
-export function ReportsPage({ onError, onExit }) {
+export function ReportsPage({ user, onError, onExit }) {
   const [report, setReport] = useState(undefined);
   const [summary, setSummary] = useState(null);
+  const [writing, setWriting] = useState(false);
+  // The existing month-end report service (POST /api/reports), for this month.
+  const canWrite = hasRole(user, 'approver', 'admin');
+  const generate = async () => {
+    setWriting(true);
+    try {
+      setReport(await api.writeReport());
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setWriting(false);
+    }
+  };
   useEffect(() => {
     api
       .reports({ limit: 1 })
@@ -216,6 +229,13 @@ export function ReportsPage({ onError, onExit }) {
             </>
           ) : (
             <p>No month-end report has been written yet.</p>
+          )}
+          {canWrite && report !== undefined && (
+            <div className="flow-buttons">
+              <button type="button" className="primary" onClick={generate} disabled={writing}>
+                {writing ? 'Writing the report…' : rep ? 'Generate a new report for this month' : 'Generate report'}
+              </button>
+            </div>
           )}
         </section>
         <aside className="cc-aside">

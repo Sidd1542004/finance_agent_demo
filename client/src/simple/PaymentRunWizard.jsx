@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { day, hasRole, zoned } from '../format.js';
 import { Wizard } from './wizard.js';
-import { dueList, paymentWarnings, cashShortfall, defaultPayDate, money } from './flows.js';
+import { dueList, paymentWarnings, chequeWarning, cashShortfall, defaultPayDate, money } from './flows.js';
 
 // The payment run (payers): what's due, the warnings, schedule, done. Each
 // payment is scheduled through the existing invoice action (POST
@@ -180,6 +180,7 @@ export default function PaymentRunWizard({ route, go, user, onError, onExit }) {
                   {r.warnings.map((w) => (
                     <li key={w.id}>{w.text}</li>
                   ))}
+                  {chequeWarning(r, pick[r.id]?.method) && <li className="cheque-warning">{chequeWarning(r, pick[r.id]?.method).text}</li>}
                 </ul>
               ) : (
                 <p className="review-ok">Nothing to warn about.</p>
@@ -241,6 +242,11 @@ export default function PaymentRunWizard({ route, go, user, onError, onExit }) {
                       </label>
                     </div>
                   )}
+                  {r.allowed && chequeWarning(r, p.method) && (
+                    <p className="review-problems flow-problems cheque-warning" role="note">
+                      {chequeWarning(r, p.method).text}
+                    </p>
+                  )}
                 </li>
               );
             })}
@@ -270,6 +276,12 @@ export default function PaymentRunWizard({ route, go, user, onError, onExit }) {
                         ? `${x.method}, ${x.payment?.scheduledAt ? `runs ${zoned(x.payment.scheduledAt, x.payment.timeZone || data.cal?.timeZone)}` : `on ${day(x.date)}`}`
                         : `Not scheduled: ${x.message}`}
                     </span>
+                    {x.ok && chequeWarning(x, x.method) && (
+                      <>
+                        <br />
+                        <span className="cheque-warning">{chequeWarning(x, x.method).text}</span>
+                      </>
+                    )}
                   </span>
                   <span className="cc-list-right">{money(x.amount, x.currency)}</span>
                 </li>

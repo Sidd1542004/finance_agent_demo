@@ -1,6 +1,7 @@
 # Simple mode demo: 12-minute run-through
 
-Three people, three browser windows: **Rita (reviewer)**, **Priya (approver)** and **Sam (payer)**.
+Three people, three browser windows: **Rita (reviewer)**, **Priya (approver)** and **Sam (payer)**,
+plus the administrator's window (**Ada**), which loads the demo month and proposes bank details.
 The path below was run end to end by `scripts/demo-path.mjs` on a fresh demo month, with no console
 errors. The screenshots of every step are in [screenshots/](screenshots/README.md) (desktop and phone).
 
@@ -93,28 +94,33 @@ system's roles. The approver decides; the reviewer parks invoices that need more
 4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
 5. "Done: approved, and a payer can now schedule the payment."
 
-### 10:15 to 11:15: bank details, then the payment run (Sam's and Priya's windows)
+### 10:15 to 11:15: bank details, then the payment run (Ada's, Priya's and Sam's windows)
 
-Bluegum has no verified bank details yet, so a bank payment would be refused.
+Bluegum has no verified bank details yet, so a bank payment would be refused. Proposing bank
+details is for payers and administrators; here the administrator (Ada, the window that loaded the
+demo month) proposes, Priya approves and Sam pays. Three different people touch the money.
 
-1. Refresh Sam's dashboard: **Payments to schedule** shows 1. Click **Open payments**: the
+1. Sam: refresh the dashboard: **Payments to schedule** shows 1. Click **Open payments**: the
    payment run's step 1 lists BG-2026-0914, overdue, with the simulated account. **Check the
-   warnings**: "Bluegum has no verified bank details." Click **Propose bank details for
-   Bluegum**, enter Account name *Bluegum IT Services (SIMULATED)*, BSB *999-003*, account
-   *33916001*, say where they came from, **Submit for approval**.
-2. Priya: **Suppliers → Bluegum → Verify the details**, type why, **Show the full details**,
+   warnings**: "Bluegum has no verified bank details." Leave Sam's window there.
+2. Ada (Simple mode): open **Suppliers → Bluegum → Propose new bank details**, enter Account name
+   *Bluegum IT Services (SIMULATED)*, BSB *999-003*, account *33916001*, say where they came from,
+   **Submit for approval**.
+3. Priya: **Suppliers → Bluegum → Verify the details**, type why, **Show the full details**,
    **Approve or reject → Approve the new details**. "Two people for every bank change, and the
    proposer can't approve it."
-3. Sam: open the payment run again. The warning is now "changed recently". **Choose what to
+4. Sam: open the payment run again. The warning is now "changed recently". **Choose what to
    schedule** (EFT, the next possible date) **→ Schedule 1 payment**. Done shows when the
    simulated bank runs it. **See scheduled payments** shows Reschedule and Cancel.
 
-If time is short, skip steps 1–2 and schedule it by Cheque: the wizard starts on Cheque for a
-supplier without verified details.
+If time is short, skip steps 2–3 and schedule it by Cheque: the wizard starts on Cheque for a
+supplier without verified details, and shows "Bank details not verified for Bluegum IT Services:
+paying by cheque" on the warnings, schedule and Done steps.
 
 ### 11:15 to 12:00: close
 
-- Optional: Sam **Reconciliation** (one statement line at a time), Priya **Reports**, Rita
+- Optional: Sam **Reconciliation** (one statement line at a time), Priya **Reports → Generate
+  report** (the month-end report, written from this month's records), Rita
   **Invoices → Supplier emails** (a bank-detail request is never answered).
 - Click **Full view** in any window: "All the detailed screens are still here for the finance team."
 - **Say:** "Every decision went through the same checks as before: who is allowed, the note, the

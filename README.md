@@ -222,7 +222,8 @@ shows the latest, and never retries with other values.
   recently changed bank details, an open supplier query, a cash shortfall; none can be
   hidden) → Schedule (pick invoices, method, date starting at the due date) → Done (what was
   scheduled and when the simulated bank runs it). A supplier without verified details starts
-  on Cheque, and step 2 offers **Propose bank details**.
+  on Cheque, with the warning "Bank details not verified for <supplier>: paying by cheque" on
+  the warnings, schedule and Done steps; step 2 offers **Propose bank details** (payer or admin).
 - **Scheduled payments** (*Payments*): Reschedule, Cancel (note required) and Record a manual
   payment, as the invoice allows; payment notices (send: approver or admin; discard with a
   reason).
@@ -240,8 +241,9 @@ shows the latest, and never retries with other values.
 - **Review an invoice**: step 1 now has **History** (the audit trail); step 2 has **More
   actions** (Edit fields, Link a purchase order, Process again, Cancel the invoice), each
   only when the server allows it for this person, with its note rule.
-- **Reports** (approvers, administrators): the latest month-end report and today's daily
-  summary (`GET /api/daily-summary`).
+- **Reports** (approvers, administrators): the latest month-end report, a **Generate report**
+  button that writes this month's through the existing report service (`POST /api/reports`),
+  and today's daily summary (`GET /api/daily-summary`).
 
 Tests: `server/test/simpleWizards.test.js` (each wizard's calls: main path, a 409, the wrong
 role, audit entries) and `client/test/flows.test.js` (what each step shows).

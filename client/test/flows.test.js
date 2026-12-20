@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   dueList,
   paymentWarnings,
+  chequeWarning,
   cashShortfall,
   defaultPayDate,
   bankChangeRights,
@@ -144,4 +145,21 @@ test('history lines read as plain words', () => {
   const line = historyLine({ actor: 'Rita Reviewer', action: 'hold', from: 'needs_review', to: 'on_hold' }, { needs_review: 'Needs Review', on_hold: 'On Hold' });
   assert.equal(line, 'Rita Reviewer: hold (Needs Review → On Hold)');
   assert.equal(historyLine({ action: 'agent_completed' }), 'Someone: agent completed');
+});
+
+test('paying by cheque because bank details are not verified is a warning that stays', () => {
+  const unverified = { supplier: 'Bluegum Packaging', warnings: paymentWarnings({ supplier: { name: 'Bluegum Packaging', state: 'unverified' } }) };
+  const warning = chequeWarning(unverified, 'Cheque');
+  assert.equal(warning.text, 'Bank details not verified for Bluegum Packaging: paying by cheque.');
+  assert.equal(warning.id, 'cheque_unverified');
+  // The same for a supplier not on file, or with a change waiting for approval.
+  assert.ok(chequeWarning({ supplier: 'New Co', warnings: paymentWarnings({ supplier: null }) }, 'Cheque'));
+  assert.ok(chequeWarning({ supplier: 'Pending', warnings: paymentWarnings({ supplier: { name: 'Pending', state: 'change_pending' } }) }, 'Cheque'));
+  // It depends only on the method and the bank details, so it shows on every step the row is on.
+  assert.deepEqual(chequeWarning(unverified, 'Cheque'), warning);
+  // No warning for another method, or for a supplier with verified details.
+  assert.equal(chequeWarning(unverified, 'Other'), null);
+  const verified = { supplier: 'Harbour', warnings: paymentWarnings({ supplier: { name: 'Harbour', state: 'verified', beneficiary: {} } }) };
+  assert.equal(chequeWarning(verified, 'Cheque'), null);
+  assert.equal(chequeWarning(verified, 'EFT'), null);
 });

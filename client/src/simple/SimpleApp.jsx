@@ -114,7 +114,7 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
   else if (s === 'emails') body = <EmailsPage user={user} onError={onError} onExit={home} go={go} />;
   else if (s === 'email') body = <EmailWizard key={route.id} {...common} />;
   else if (s === 'reconcile') body = <ReconcileWizard user={user} onError={onError} onExit={home} />;
-  else if (s === 'reports') body = <ReportsPage onError={onError} onExit={home} />;
+  else if (s === 'reports') body = <ReportsPage user={user} onError={onError} onExit={home} />;
   else if (!tasks) body = <p className="hint">Loading your tasks…</p>;
   else if (s === 'invoices')
     body = <InvoicesPage data={tasks} user={user} onReview={review} onAdd={() => go({ screen: 'add' })} onEmails={() => go({ screen: 'emails' })} onExit={home} />;

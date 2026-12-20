@@ -21,7 +21,11 @@ const ENCRYPTED = Buffer.concat([CLEAN, Buffer.from('\ntrailer\n<< /Encrypt 9 0 
 const NOT_A_PDF = Buffer.from('<html>this is not a pdf</html>'.repeat(50));
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(12 * 1024)]);
 
-const t = await startApp({ SEGREGATE_DUTIES: 'true' });
+// Time limits are injected, not real: a slow machine must not cut a sync short.
+// The production defaults (40 s a sync, 270 s a request) are unchanged; the one
+// test that checks the limits drives them with this file's clock.
+const TEST_BUDGET_MS = 60 * 60 * 1000;
+const t = await startApp({ SEGREGATE_DUTIES: 'true', REQUEST_BUDGET_SECONDS: String(TEST_BUDGET_MS / 1000) });
 test.after(t.stop);
 
 const { configureIngestion } = await import('../src/services/ingestion.js');
@@ -214,8 +218,9 @@ const cfg = {
   maxAttachmentBytes: 2 * 1024 * 1024,
   maxPerRun: 20,
   maxAttempts: 3,
+  budgetSeconds: TEST_BUDGET_MS / 1000,
 };
-const service = configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+const service = configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
 
 const admin = await t.signIn('admin');
 const reviewer = await t.signIn('reviewer');
@@ -607,6 +612,7 @@ async function importThenStop(messageId, filename, data, stop) {
     fetchImpl: routeFetch,
     vision,
     now,
+    requestBudgetMs: TEST_BUDGET_MS,
     log: quietLog,
     process: async () => {
       throw new Error('the server stopped here');
@@ -616,7 +622,7 @@ async function importThenStop(messageId, filename, data, stop) {
     google.add({ id: messageId, parts: [pdf('1', filename, data)] });
     await admin.post('/api/ingestion/gmail/sync');
   } finally {
-    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
   }
   const item = (await items({ messageId }))[0];
   const leftover = await Invoice.findOne({ 'source.email.itemId': String(item._id) }).lean();
@@ -697,6 +703,7 @@ test('when the agent fails on a created invoice, the retry re-runs it instead of
     fetchImpl: routeFetch,
     vision,
     now,
+    requestBudgetMs: TEST_BUDGET_MS,
     log: quietLog,
     process: async (invoice, opts) => {
       if (failOnce) {
@@ -725,7 +732,7 @@ test('when the agent fails on a created invoice, the retry re-runs it instead of
     // Only failed items can be retried.
     assert.equal((await admin.post(`/api/ingestion/items/${item._id}/retry`)).status, 409);
   } finally {
-    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
   }
 });
 
@@ -759,7 +766,41 @@ test('a sync is bounded like a request: the AI reader only ever gets the time le
     // Within the 4 s budget (it may already be spent on a slow machine: then the AI reader is not called at all).
     for (const left of seen) assert.ok(Number.isFinite(left) && left <= 4000, `time left ${left} ms`);
   } finally {
-    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
+  }
+});
+
+test('the sync budget (40 s, the production default) stops new work once spent; the next sync picks up the rest', async () => {
+  // The clock is this file's, not the machine's: each import "takes" 41 s, so the
+  // result is the same on a fast or a slow machine.
+  const { processInvoice } = await import('../src/services/invoices.js');
+  configureIngestion({
+    cfg: { ...cfg, budgetSeconds: 40 },
+    fetchImpl: routeFetch,
+    vision,
+    now,
+    requestBudgetMs: TEST_BUDGET_MS,
+    log: quietLog,
+    process: async (invoice, opts) => {
+      const done = await processInvoice(invoice, opts);
+      clockOffset += 41 * 1000;
+      return done;
+    },
+  });
+  try {
+    google.add({ id: 'm-budget-1', parts: [pdf('1', 'INV-000003-b1.pdf', Buffer.concat([NO_PO, Buffer.from('\n%% b1\n')]))] });
+    google.add({ id: 'm-budget-2', parts: [pdf('1', 'INV-000003-b2.pdf', Buffer.concat([NO_PO, Buffer.from('\n%% b2\n')]))] });
+    const first = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    const after = async () => (await items({ messageId: { $in: ['m-budget-1', 'm-budget-2'] } })).map((x) => x.status).sort();
+    assert.deepEqual(await after(), ['imported', 'pending'], 'one imported, the other waits: the budget was spent');
+
+    const second = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(second.status, 200, JSON.stringify(second.data));
+    assert.deepEqual(await after(), ['imported', 'imported'], 'the next sync imports the one that waited');
+  } finally {
+    clockOffset = 0;
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
   }
 });
 

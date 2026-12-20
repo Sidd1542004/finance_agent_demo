@@ -43,6 +43,16 @@ export function paymentWarnings({ supplier, openQuery = false, now = Date.now() 
   return out;
 }
 
+/**
+ * Paying by cheque because the supplier's bank details are not verified: a
+ * warning that stays on the warnings and schedule steps (and the Done list), or null.
+ */
+export function chequeWarning(row, method) {
+  const unverified = (row?.warnings || []).some((w) => w.id === 'unverified' || w.id === 'no_supplier' || w.id === 'change_pending');
+  if (method !== 'Cheque' || !unverified) return null;
+  return { id: 'cheque_unverified', text: `Bank details not verified for ${row.supplier}: paying by cheque.`, tone: 'check' };
+}
+
 /** Not enough money in the simulated account for what goes through the bank: the shortfall, or null. */
 export function cashShortfall(bankTotal, account) {
   const available = Number(account?.available ?? account?.balance);
