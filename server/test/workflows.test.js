@@ -426,6 +426,9 @@ test('the demo month report: figures, open items and commentary', async () => {
 
   const csv = figuresToCsv(f);
   assert.ok(csv.startsWith('Section,Item,Value\r\nReport,Month,October 2026\r\n'));
+  // A supplier name that a spreadsheet would run as a formula is written as plain text; numbers are not touched.
+  const risky = figuresToCsv({ ...f, outstandingBySupplier: [{ vendorName: '=1+1', value: -5 }] });
+  assert.ok(risky.includes("Still to pay by supplier (AUD),'=1+1,-5.00\r\n"));
   assert.ok(csv.includes('Payments,Paid (AUD),2129.60'));
   assert.ok(csv.includes('"Invoice HOS-10517 from Harbour Office Supplies Pty Ltd ($2,890.36) is on hold.",'));
 });

@@ -11,9 +11,9 @@ role, and checks that the admin-only ones (users, settings, the mailbox connecti
 payments, reset) refuse everyone else.
 
 **Admin-only, in Full view** (as decided): Settings, Users, the mailbox connection, Agent runs,
-the raw audit log and the month-end report's CSV download. Note: `GET /api/reports/:id/csv`
-has no role check of its own (any signed-in person can call it); only the screen is
-admin-only. Say if the route should be restricted too.
+the raw audit log and the month-end report's CSV download. The server enforces the CSV rule too: `GET /api/reports/:id/csv` refuses
+everyone but administrators. The same figures can still be read as JSON by any
+role (`GET /api/reports/:id`, and Ask the agent); see docs/backlog.md.
 
 How this was built: from the Full-view screens (`client/src/views/*.jsx`), the invoice actions
 and their roles (`server/src/agent/finance/lifecycle.js`) and the routes' role checks.

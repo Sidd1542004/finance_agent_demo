@@ -427,8 +427,10 @@ export function figuresToCsv(f) {
   }
   for (const item of f.openItems) add('Open items', item, '');
   const cell = (v) => {
-    const s = String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    let s = String(v);
+    // Supplier names come from invoices: text a spreadsheet would run as a formula is made plain text. Numbers are left alone.
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }

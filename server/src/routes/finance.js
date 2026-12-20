@@ -211,6 +211,7 @@ export function registerFinanceRoutes(api, { upload, work }) {
 
   api.get(
     '/reports/:id/csv',
+    requireRole('admin'),
     wrap(async (req, res) => {
       const { report } = await getReportDetail(requireId(req, 'report'));
       if (!report.figures) throw new HttpError(409, 'This report has no figures to download.');

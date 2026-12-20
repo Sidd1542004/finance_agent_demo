@@ -214,3 +214,12 @@ test('Full view is not a security boundary: non-admins calling admin endpoints g
   }
   ok(await admin.get('/api/admin/users'));
 });
+
+test('the month-end report CSV is for administrators only; approvers still read the report on screen', async () => {
+  const { report } = ok(await approver.post('/api/reports', { month: '2026-11' }), 201);
+  const csv = `/api/reports/${report._id}/csv`;
+  assert.equal((await t.client().get(csv)).status, 401, 'signed out');
+  for (const [key, c] of Object.entries({ reviewer, approver, payer })) assert.equal((await c.get(csv)).status, 403, key);
+  ok(await approver.get(`/api/reports/${report._id}`));
+  assert.match(ok(await admin.get(csv)), /^Section,Item,Value\r\n/);
+});

@@ -3270,6 +3270,22 @@ button.ask-ref {
   padding: 0 10px;
 }
 
+/* Laptops: the approver's six nav items and the account fit on one row. It still wraps if it must (administrators, long names). */
+@media (min-width: 1240px) and (max-width: 1479px) {
+  .app-simple .topbar-row {
+    gap: 8px 14px;
+  }
+  .app-simple .cc-nav {
+    gap: 0;
+  }
+  .app-simple .cc-nav-item {
+    padding: 0 8px;
+  }
+  .app-simple .whoami-roles {
+    display: none;
+  }
+}
+
 /* Phones: each decision is a small card (invoice and amount, supplier, what was found, Review). */
 @media (max-width: 640px) {
   .cc-table {
