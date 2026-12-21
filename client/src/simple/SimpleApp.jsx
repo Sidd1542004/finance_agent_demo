@@ -28,23 +28,26 @@ const TASK_SCREEN = {
 };
 
 export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => {} }) {
-  const [route, setRoute] = useState(() => parseRoute(window.location.search));
+  const [route, setRoute] = useState(() => parseRoute(window.location.search, user));
   const [tasks, setTasks] = useState(null);
 
   // The address bar holds the screen and the step; Back and Forward move through them.
-  const go = useCallback((next, { replace = false } = {}) => {
-    const search = routeSearch(next, window.location.search);
-    if (replace) window.history.replaceState(null, '', search);
-    else window.history.pushState(null, '', search);
-    setRoute(parseRoute(search));
-  }, []);
+  const go = useCallback(
+    (next, { replace = false } = {}) => {
+      const search = routeSearch(next, window.location.search);
+      if (replace) window.history.replaceState(null, '', search);
+      else window.history.pushState(null, '', search);
+      setRoute(parseRoute(search, user));
+    },
+    [user],
+  );
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(window.location.search));
+    const onPop = () => setRoute(parseRoute(window.location.search, user));
     window.addEventListener('popstate', onPop);
     // Keep view=simple in the address so a reload stays in Simple mode.
-    window.history.replaceState(null, '', routeSearch(parseRoute(window.location.search), window.location.search));
+    window.history.replaceState(null, '', routeSearch(parseRoute(window.location.search, user), window.location.search));
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [user]);
   useEffect(() => onScreen(route.screen), [route.screen, onScreen]);
 
   const loadTasks = useCallback(

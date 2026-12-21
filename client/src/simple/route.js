@@ -2,6 +2,9 @@
 // Back and forward in the browser move between wizard steps; a reload stays put.
 // Only these keys are used (screen, id, abn, step, and source=mailbox for the add
 // wizard); other parameters in the address are left alone.
+// Given the person, a screen their role may not use (see mayOpenScreen) opens the dashboard.
+
+import { mayOpenScreen } from './dashboard.js';
 
 export const SCREENS = [
   'home',
@@ -24,10 +27,14 @@ const NEEDS_ID = ['review', 'email', 'invoice'];
 const NEEDS_ABN = ['bank-change', 'propose-bank'];
 const KEEPS_ID = ['review', 'add', 'email', 'invoice'];
 
-/** The Simple mode route in a query string: { screen, id, step, abn?, source? } (step counts from 1). */
-export function parseRoute(search) {
+/**
+ * The Simple mode route in a query string: { screen, id, step, abn?, source? } (step counts from 1).
+ * With `user`, a screen that person's role may not use is the dashboard instead.
+ */
+export function parseRoute(search, user) {
   const q = new URLSearchParams(search || '');
-  const asked = SCREENS.includes(q.get('screen')) ? q.get('screen') : 'home';
+  const known = SCREENS.includes(q.get('screen')) ? q.get('screen') : 'home';
+  const asked = user !== undefined && !mayOpenScreen(user, known) ? 'home' : known;
   const id = /^[a-f0-9]{24}$/i.test(q.get('id') || '') ? q.get('id') : null;
   const abn = /^\d{11}$/.test(q.get('abn') || '') ? q.get('abn') : null;
   // A review or an email needs its record, a bank-detail screen its supplier; without one, home.

@@ -25,6 +25,7 @@ import { resolveInvoice, resolveSupplier, resolveThis, resolveRecord } from './r
 import { planFor, runPlan } from './plans.js';
 import { buildAnswer } from './answer.js';
 import { premisesIn } from './stateReason.js';
+import { hasRole } from '../auth/roles.js';
 import { loadThread, previousTurn, makeOptions, saveTurn, takeOption } from './threads.js';
 
 // ----- the request body -----
@@ -180,6 +181,12 @@ async function whichInvoice(exec, intent, question) {
   return { status: 'needs_clarification', message: 'Which invoice do you mean? Type its number.', options: [] };
 }
 
+// Month-end reports are for approvers and administrators (GET /api/reports). Asked by anyone
+// else, the answer says so, before any lookup or model call.
+export const REPORTS_REFUSED = 'Month-end reports are for approvers and administrators.';
+const REPORT_QUESTION = /\b(month[-\s]?end|end[-\s]of[-\s](the[-\s])?month|monthly)\s+reports?\b/i;
+const reportRefusal = (actor, q) => (q && REPORT_QUESTION.test(q) && !hasRole(actor, 'approver', 'admin') ? { status: 'not_permitted', message: REPORTS_REFUSED } : null);
+
 const menuReply = (message) => ({ status: 'needs_clarification', message, options: MENU.map((m) => ({ ...m, records: [] })) });
 
 /**
@@ -214,6 +221,8 @@ export async function ask({ actor, question = null, threadId = null, choice = nu
     classifiedBy = 'choice';
     records = option.records;
     resolved = resolvedFrom(intent, records);
+  } else if ((reply = reportRefusal(actor, q))) {
+    classifiedBy = 'rules';
   } else {
     // route, or classify
     const routed = route(q);
