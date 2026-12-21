@@ -128,7 +128,7 @@ test('an administrator cannot give an unknown role', async () => {
 // ---------- read access ----------
 
 test('every role can read the records it works with; the administrator can open every module', async () => {
-  const shared = ['/api/invoices', '/api/queries', '/api/statements', '/api/reports', '/api/payments', '/api/suppliers', '/api/audit', '/api/payables'];
+  const shared = ['/api/invoices', '/api/queries', '/api/statements', '/api/payments', '/api/suppliers', '/api/audit', '/api/payables'];
   for (const [who, c] of Object.entries(EVERY_ROLE)) {
     for (const url of [...shared, '/api/payment-notices']) assert.equal((await c.get(url)).status, 200, `${who} ${url}`);
   }
@@ -388,14 +388,20 @@ test('an administrator cannot approve their own bank-detail proposal: a second p
 
 // ---------- month-end report ----------
 
-test('every role can write and read a month-end report; no role cannot', async () => {
-  for (const [who, c] of Object.entries(EVERY_ROLE)) {
+test('approvers and administrators can write and read a month-end report; reviewers, payers and no role cannot', async () => {
+  let id;
+  for (const [who, c] of Object.entries({ approver, admin })) {
     const res = await c.post('/api/reports', { month: '2026-09' });
     assert.equal(res.status, 201, `${who}: ${JSON.stringify(res.data)}`);
-    const id = res.data.report._id;
+    id = res.data.report._id;
     assert.equal((await c.get(`/api/reports/${id}`)).status, 200, who);
+    assert.equal((await c.get('/api/reports')).status, 200, who);
   }
-  assert.equal((await noRole.post('/api/reports', { month: '2026-09' })).status, 403);
+  for (const [who, c] of Object.entries({ reviewer, payer, noRole })) {
+    assert.equal((await c.get('/api/reports')).status, 403, `${who} list`);
+    assert.equal((await c.get(`/api/reports/${id}`)).status, 403, `${who} read`);
+    assert.equal((await c.post('/api/reports', { month: '2026-09' })).status, 403, `${who} write`);
+  }
 });
 
 // ---------- administration ----------

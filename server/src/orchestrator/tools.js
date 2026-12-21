@@ -82,6 +82,7 @@ export const ACTOR_FIELDS = Object.freeze(['actor', 'decidedBy', 'actorId', 'use
 const ANY_ROLE = Object.freeze([...ROLES]);
 const BANK_READERS = Object.freeze(['payer', 'approver', 'admin']); // as GET /api/sim-bank/account
 const ADMIN = Object.freeze(['admin']);
+const REPORT_READERS = Object.freeze(['approver', 'admin']); // as GET /api/reports
 
 // ----- argument schemas -----
 
@@ -186,11 +187,13 @@ const LIST = [
   }),
   tool('list_reports', {
     description: 'Month-end reports, newest first.',
+    roles: REPORT_READERS,
     input: z.strictObject({ before: cursor.optional(), limit: pageLimit(50).optional() }),
     run: async (actor, a) => reportList(await listReports(actor, { before: a.before, limit: a.limit ?? 20 })),
   }),
   tool('get_report', {
     description: 'One month-end report: the figures, what is still open, and the commentary.',
+    roles: REPORT_READERS,
     input: z.strictObject({ reportId: recordId }),
     run: async (actor, a) => reportDetail(await getReportDetail(a.reportId)),
   }),

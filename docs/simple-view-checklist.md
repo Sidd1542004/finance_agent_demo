@@ -12,8 +12,9 @@ payments, reset) refuse everyone else.
 
 **Admin-only, in Full view** (as decided): Settings, Users, the mailbox connection, Agent runs,
 the raw audit log and the month-end report's CSV download. The server enforces the CSV rule too: `GET /api/reports/:id/csv` refuses
-everyone but administrators. The same figures can still be read as JSON by any
-role (`GET /api/reports/:id`, and Ask the agent); see docs/backlog.md.
+everyone but administrators. Month-end reports themselves are for approvers and
+administrators on the server as well: `GET /api/reports`, `GET /api/reports/:id`,
+`POST /api/reports` and the assistant's report tools refuse reviewers and payers.
 
 How this was built: from the Full-view screens (`client/src/views/*.jsx`), the invoice actions
 and their roles (`server/src/agent/finance/lifecycle.js`) and the routes' role checks.
@@ -35,7 +36,7 @@ and their roles (`server/src/agent/finance/lifecycle.js`) and the routes' role c
 | Supplier emails: paste, samples, send reply, close, pass to a person  | Invoices → Supplier emails → email wizard                                          |
 | Supplier emails: Process again                                        | Email wizard → step 1 → Process again                                              |
 | Suppliers: look at a supplier (no bank details for reviewers)         | Suppliers (read only)                                                              |
-| Month-end report (the server lets reviewers write one)                | Not offered in Simple, as decided (Reports is approver and admin)                  |
+| Month-end report                                                      | Not available: reports are for approvers and administrators (the server refuses)  |
 | Payment notices (draft, discard)                                      | Not offered in Simple, as decided (reviewers get no payment notices)               |
 | Ask                                                                   | "Ask the agent" on every screen; preset questions on an invoice page               |
 
@@ -73,5 +74,5 @@ and their roles (`server/src/agent/finance/lifecycle.js`) and the routes' role c
 | Bank statements: upload a file or paste the text; the sample         | Reconciliation → Bank statements                                             |
 | Bank statements: process one again                                   | Reconciliation → Bank statements → Process again                             |
 | Browse or search all invoices                                        | Invoices → All invoices                                                      |
-| Month-end report (the server lets payers write one)                  | Not offered in Simple, as decided (Reports is approver and admin)            |
+| Month-end report                                                     | Not available: reports are for approvers and administrators (the server refuses) |
 | Ask                                                                  | "Ask the agent" on every screen; preset questions on an invoice page         |

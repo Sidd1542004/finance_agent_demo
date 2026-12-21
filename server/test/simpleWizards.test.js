@@ -203,6 +203,7 @@ test('reports: the month-end report and the daily summary are read-only, for app
   for (const who of ['reviewer', 'payer']) {
     const c = await t.signIn(who);
     assert.equal((await c.get('/api/daily-summary')).status, 403, who);
+    assert.equal((await c.get('/api/reports')).status, 403, who);
   }
   const anon = t.client();
   assert.equal((await anon.get('/api/daily-summary')).status, 401);
