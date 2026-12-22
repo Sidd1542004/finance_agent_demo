@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { money, abn, acn, day, when, zoned, hasRole, STATUS, AWAITING_DECISION, TO_PAY, PAYMENT_STATUS, BANK_STATUS, NOTICE_KIND, ROLE_LABEL } from '../format.js';
+import { money, abn, acn, day, when, zoned, hasRole, STATUS, AWAITING_DECISION, TO_PAY, PAYMENT_STATUS, BANK_STATUS, NOTICE_KIND, ROLE_LABEL, notPermittedText } from '../format.js';
 import { Rail, CheckIcon, AuditTrail, LoadMore, RoleNote, PAGE_SIZE, useBusy } from '../shared.jsx';
 import { documentBlobProblem, fileSize, documentButtons, opensInNewTab } from '../documentView.js';
 import { checkedAtText } from '../policyForm.js';
@@ -1491,7 +1491,7 @@ function Actions({ data, busy, onAct, user }) {
 
   const start = (a) => {
     setHint(null);
-    if (a.permitted === false) return setHint(`You need the ${ROLE_LABEL[a.role] || a.role} role to ${a.label.toLowerCase()}.`);
+    if (a.permitted === false) return setHint(notPermittedText(a));
     if (a.noteRequired && !note.trim()) return setHint(`Add a note with the reason to ${a.label.toLowerCase()}.`);
     if (a.id === 'link_po') setFields({ poNumber: invoice.match?.suggestions?.[0]?.poNumber || linkablePos[0]?.poNumber || '' });
     if (SCHEDULING.includes(a.id)) {
@@ -1587,7 +1587,7 @@ function Actions({ data, busy, onAct, user }) {
               className={`btn ${PRIMARY.includes(a.id) ? 'btn-primary' : DANGER.includes(a.id) ? 'btn-danger' : 'btn-outline'}${a.permitted === false ? ' is-disabled' : ''}`}
               disabled={working}
               onClick={() => start(a)}
-              title={a.permitted === false ? `Needs the ${ROLE_LABEL[a.role] || a.role} role` : a.noteRequired ? 'Needs a note' : undefined}
+              title={a.permitted === false ? (a.blockedBy === 'segregation_of_duties' ? a.reason : `Needs the ${ROLE_LABEL[a.role] || a.role} role`) : a.noteRequired ? 'Needs a note' : undefined}
             >
               {busy === a.id ? 'Working…' : a.id === 'approve_received' && partial ? `${a.label} (${money(partial.total, cur)})` : a.label}
               {a.noteRequired ? ' *' : ''}

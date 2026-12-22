@@ -264,20 +264,26 @@ export function blockedReason(invoice, actionId, ctx = {}) {
 // Everything the dashboard needs to draw the action buttons for one invoice.
 export function allowedActions(invoice, ctx = {}) {
   const exceptions = failedChecks(invoice).length > 0;
+  const trusted = isTrustedActor(ctx.actor);
+  // Segregation of duties, as assertAction applies it: whoever approved it may not pay it.
+  const samePerson = trusted && ctx.policy?.segregateDuties && approvedBySamePerson(invoice.approval, String(ctx.actor.id), String(ctx.actor.name || '').trim());
   return Object.entries(ACTIONS)
     .filter(([, a]) => a.from.includes(invoice.status))
     .map(([id, a]) => {
       const reason = blockedReason(invoice, id, ctx);
+      const duties = samePerson && a.role === 'payer';
       return {
         id,
         label: id === 'approve' && exceptions ? 'Approve with exceptions' : a.label,
         enabled: !reason,
-        reason,
+        reason: reason || (duties ? SAME_PERSON_PAYS : null),
         noteRequired: a.note === 'required' || (a.note === 'if_exceptions' && exceptions),
         confirm: Boolean(a.confirm),
         role: a.role,
-        // Whether the signed-in person holds the role. No authenticated actor: not permitted.
-        permitted: isTrustedActor(ctx.actor) ? effectiveRoles(ctx.actor.roles).includes(a.role) : false,
+        // Whether the signed-in person may take it: holds the role and, with segregation of
+        // duties on, did not approve the invoice (payer actions). No authenticated actor: not permitted.
+        permitted: trusted ? effectiveRoles(ctx.actor.roles).includes(a.role) && !duties : false,
+        ...(duties ? { blockedBy: 'segregation_of_duties' } : {}),
       };
     })
     .filter((x) => x.enabled || ['approve', 'approve_received', 'clear_duplicate', 'reopen', 'reverse_approval', 'cancel_payment', 'reschedule_payment'].includes(x.id));
