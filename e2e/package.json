@@ -1,0 +1,14 @@
+{
+  "name": "finance-agent-rehearsal",
+  "private": true,
+  "type": "module",
+  "description": "Automated rehearsal of the Simple view demo (Playwright Test). Its own dependencies: the app's do not change.",
+  "scripts": {
+    "rehearse": "playwright test",
+    "rehearse:headed": "playwright test --headed",
+    "report": "playwright show-report results/html-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.57.0"
+  }
+}

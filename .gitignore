@@ -7,3 +7,8 @@ dist/
 .env.*
 !.env.example
 .vercel
+
+# The rehearsal (e2e/): its accounts and what each run writes.
+e2e/.env.rehearsal
+!e2e/.env.rehearsal.example
+e2e/results/

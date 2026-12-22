@@ -7,3 +7,5 @@ package-lock.json
 samples
 server/test/fixtures
 *.md
+e2e/results
+e2e/fixtures
