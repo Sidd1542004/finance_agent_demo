@@ -358,9 +358,23 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await rita.locator('.dispute').getByRole('button', { name: 'Send', exact: true }).click();
       await rita.getByText('Query to supplier: sent').waitFor({ timeout: 30000 });
     });
-    await step('reviewer', 'dashboard: SCP-7731 is billed for more than delivered', async () => {
+    await step('reviewer', 'dashboard: the sample SCP-7731 is flagged "Possible duplicate" (the demo month has one)', async () => {
       await home(rita);
-      expect.soft(await chipOf(rita, 'SCP-7731'), 'SCP-7731: what the agent found').toBe('Billed for more than delivered');
+      expect.soft(await chipOf(rita, 'SCP-7731'), 'the sample SCP-7731: what the agent found').toBe('Possible duplicate');
+    });
+    await step('reviewer', 'the preloaded SCP-7731: ordered 12, delivered 10, billed 12; billed for more than delivered', async () => {
+      await screen(rita, 'screen=invoices', 'Invoices');
+      await rita.getByLabel('Search by number or supplier').fill('SCP-7731');
+      // The demo month's own SCP-7731 (approved for the received quantity), not the sample just added.
+      const row = rita.locator('.browse-list li', { hasText: 'SCP-7731' }).filter({ hasNot: rita.getByText(/Waiting|Needs|Under review|On hold/) });
+      await expect(row.first()).toBeVisible({ timeout: 30000 });
+      await row.first().getByRole('button', { name: 'Open' }).click();
+      const page = rita.locator('.invoice-page');
+      await expect(page).toContainText('It bills for more than was ordered or delivered.', { timeout: 30000 });
+      const line = page.locator('.review-table tbody tr').first();
+      await expect(line.locator('td').nth(1)).toHaveText('12');
+      await expect(line.locator('td').nth(2)).toHaveText('10');
+      await expect(line.locator('td').nth(3)).toHaveText('12');
     });
     await step(
       'reviewer',
@@ -615,13 +629,20 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await ada.getByRole('button', { name: 'Run due payments now' }).click();
       await expect(ada.getByText(/Submitted \d+, completed \d+/)).toBeVisible({ timeout: 60000 });
     });
-    await step('payer', 'reconciliation: confirm one line, mark one "Not this one", leave one', async () => {
+    await step('payer', 'reconciliation: confirm one line (or auto-matched), mark one "Not this one", leave one', async () => {
       await screen(sam, 'screen=reconcile', 'Bank reconciliation');
       await sam.waitForTimeout(800);
       const sample = sam.getByRole('button', { name: /sample statement/i });
       if (await sample.count()) await sample.click();
       const line = sam.locator('.flow-line');
       await line.waitFor({ timeout: 60000 });
+      // Lines the agent matched by itself need nobody: count them from the statement.
+      const statements = (await (await sam.context().request.get('/api/statements?limit=50')).json()).items || [];
+      let auto = 0;
+      for (const st of statements) {
+        const d = (await (await sam.context().request.get(`/api/statements/${st._id}`)).json()).statement;
+        auto += (d?.lines || []).filter((l) => l.status === 'matched').length;
+      }
       const want = { confirm: true, dismiss: true, leave: true };
       for (let i = 0; i < 8 && (want.confirm || want.dismiss || want.leave) && (await line.count()); i += 1) {
         const before = await line.innerText();
@@ -641,10 +662,12 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
         await expect.poll(async () => ((await line.count()) ? line.innerText() : 'done'), { timeout: 30000 }).not.toBe(before);
       }
       expect.soft({ dismiss: want.dismiss, leave: want.leave }, 'marked one "Not this one" and left one').toEqual({ dismiss: false, leave: false });
-      if (want.confirm)
-        return {
-          skip: 'Nothing to confirm: no line waiting for a person had a suggested match (the statement’s matching payments were matched automatically). "Not this one" and "Leave for later" were done.',
-        };
+      if (want.confirm) {
+        // Nothing waiting with a suggestion: fine when the agent matched the lines itself.
+        expect.soft(auto, 'no line to confirm, so the matching ones were matched automatically').toBeGreaterThan(0);
+        return { note: `Auto-matched ${auto} line${auto === 1 ? '' : 's'}; nothing left to confirm. "Not this one" and "Leave for later" were done.` };
+      }
+      return { note: `Confirmed one; auto-matched ${auto} line${auto === 1 ? '' : 's'}.` };
     });
     const historyList = sam.locator('.cc-decisions');
     const historyLoaded = async () => expect(historyList.getByText('Loading the payments…')).toHaveCount(0, { timeout: 30000 });
@@ -697,10 +720,23 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
           throw new Error('the simulated mailbox is not running (node scripts/simulated-mailbox-server.mjs server)');
         }
         await control('clear');
-        await control('add', { file: path.resolve(E2E_DIR, '..', 'samples', 'clean.pdf'), filename: 'HOS-10482-november.pdf' });
+        // A filename of this run's own, so its import can be told from any earlier one.
+        const filename = `HOS-10482-november-${Date.now()}.pdf`;
+        await control('add', { file: path.resolve(E2E_DIR, '..', 'samples', 'clean.pdf'), filename });
         await startAdd(ada);
         await ada.getByRole('button', { name: 'Check the mailbox now' }).click();
-        await ada.getByText('One new invoice came in by email.').waitFor({ timeout: READ_TIMEOUT });
+        const one = ada.getByText('One new invoice came in by email.');
+        const none = ada.getByText('No new invoices.');
+        await expect(one.or(none).first()).toBeVisible({ timeout: READ_TIMEOUT });
+        if (await none.count()) {
+          // The server's scheduled poll (every INGESTION_POLL_MINUTES) may have imported it first.
+          const items = (await (await ada.context().request.get('/api/ingestion/items?limit=20')).json()).items || [];
+          const item = items.find((i) => i.filename === filename);
+          expect(item, `"No new invoices", and ${filename} was not imported at all`).toBeTruthy();
+          expect(item.status, `${filename}: ${item.reason || ''}`).toBe('imported');
+          expect(item.invoice?.number).toBe('HOS-10482');
+          return { note: `The scheduled mailbox poll imported ${filename} (HOS-10482) before "Check the mailbox now" was pressed, so the button found nothing new.` };
+        }
         await ada.getByRole('button', { name: 'See the result' }).click();
         await atStep(ada, 'Step 3 of 3', 'The result');
         await expect(ada.locator('.simple-mail-line')).toHaveCount(1);

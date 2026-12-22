@@ -93,8 +93,10 @@ In this order:
   on; "Approver can also pay" is No; proposes Bluegum's bank details.
 - **What the agent found** (dashboard): CPS-0388 unknown supplier, invalid ABN; HOS-10482
   possible duplicate; BG-2026-0951 no purchase order; HOS-10560 no delivery slip yet;
-  HOS-10517 price above the order; BG-2026-0914 and BG-2026-0977 ready to approve; SCP-7731
-  (the sample) billed for more than delivered; SCP-7790 rejected for GST (Invoices page).
+  HOS-10517 price above the order; BG-2026-0914 and BG-2026-0977 ready to approve; the
+  sample SCP-7731 the reviewer adds is a possible duplicate (the demo month has its own
+  SCP-7731), and that preloaded SCP-7731 shows 12 / 10 / 12, billed for more than
+  delivered; SCP-7790 rejected for GST (Invoices page).
 - **Reviewer:** no switch; no Payments, Reconciliation or Reports; 7 invoices to decide; adds
   a sample, pasted text and a PDF (`fixtures/rehearsal-invoice.pdf`), checking what was read
   (supplier, number, total); SCP-7731 shows 12 / 10 / 12 and its delivery slip opens; Decide
@@ -113,10 +115,12 @@ In this order:
   schedule it, the payer's can.
 - **Payer:** the payment run's warnings; schedules by EFT; a scheduled payment shows
   Reschedule and Cancel (not clicked); admin Run due payments; reconciliation: confirm one
-  line, "Not this one" on one, leave one; payment history shows paid; `?screen=reports` opens
+  line (or, when none waits with a suggestion, the lines the agent matched by itself are
+  counted: "auto-matched N lines"), "Not this one" on one, leave one; payment history shows paid; `?screen=reports` opens
   the dashboard; the Ask refusal.
 - **Admin:** the Full view report CSV starts with `Section,Item,Value`; (locally) Check the
-  mailbox now; nothing was sent outside the simulated outbox.
+  mailbox now (if the server's scheduled poll imported the email first, the step checks
+  that import instead and says so); nothing was sent outside the simulated outbox.
 - **Recovery:** Load demo month again mid-run, all four back to the dashboard (both times are
   in the report), the counts reset; then two people on one invoice: the approver approves
   while the reviewer is deciding, and the reviewer is told it changed.
