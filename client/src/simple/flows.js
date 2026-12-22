@@ -67,6 +67,18 @@ export function defaultPayDate(dueDate, nextSlot) {
   return dueDate && dueDate >= nextSlot.date ? dueDate : nextSlot.date;
 }
 
+/**
+ * Whether the payment run may schedule an invoice, from the server's schedule_payment
+ * action: { allowed, reason }. Not allowed when it is missing, blocked by the invoice's
+ * state, or not permitted to this person (their role, or segregation of duties: the
+ * person who approved it may not pay it).
+ */
+export function scheduleState(action) {
+  if (!action) return { allowed: false, reason: null };
+  if (action.enabled && action.permitted) return { allowed: true, reason: null };
+  return { allowed: false, reason: action.reason || null };
+}
+
 // ---------- scheduled payments ----------
 
 /** What a person may do with a scheduled payment (the invoice's actions decide; this only labels). */

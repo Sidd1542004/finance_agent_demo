@@ -74,6 +74,14 @@ export const BANK_STATUS = {
 export const NOTICE_KIND = { payment_success: 'Payment made', payment_processing: 'Payment in progress', payment_failed: 'Payment not completed' };
 
 export const ROLE_LABEL = { reviewer: 'Reviewer', approver: 'Approver', payer: 'Payer', admin: 'Administrator' };
+
+/**
+ * Why a person may not take an action the server lists (permitted: false): the
+ * server's own reason when it is segregation of duties (they approved it, so they
+ * may not pay it), otherwise the role it needs.
+ */
+export const notPermittedText = (a) =>
+  a?.blockedBy === 'segregation_of_duties' && a.reason ? a.reason : `You need the ${ROLE_LABEL[a?.role] || a?.role} role to ${String(a?.label || 'do this').toLowerCase()}.`;
 // An administrator also holds the reviewer, approver and payer roles. Mirrors
 // server/src/auth/roles.js, which the server enforces; this only decides what to show.
 const IMPLIED_ROLES = { admin: ['reviewer', 'approver', 'payer'] };
