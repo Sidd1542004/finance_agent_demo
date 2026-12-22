@@ -363,7 +363,7 @@ export function ReportsPage({ user, onError, onExit }) {
                 </select>
               </label>
               <div className="flow-buttons">
-                <button type="button" className="primary" onClick={generate} disabled={writing}>
+                <button type="button" className="cc-btn cc-btn-primary" onClick={generate} disabled={writing}>
                   {writing ? 'Writing the report…' : 'Generate report'}
                 </button>
               </div>
