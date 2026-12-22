@@ -43,8 +43,12 @@ BASE=http://localhost:4100 npm run rehearse:headed                              
 
 On Windows PowerShell: `$env:BASE = 'https://…'; npm run rehearse`.
 
-A local run (AI reader off) takes about 4 minutes. On a Preview with the AI reader on,
-allow 10 to 15: Load demo month and each invoice read take longer (up to a minute each).
+A local run (AI reader off) takes 5 to 8 minutes. On a Preview with the AI reader on,
+allow 15 to 20: Load demo month (twice) and each invoice read take longer (up to a minute each).
+
+With the AI reader off, a few checks are marked **skipped** with the reason, not failed:
+BG-2026-0914 and BG-2026-0977 show "Check how it was read" instead of "Ready to approve",
+and Ask "Which invoices are overdue?" needs the AI to work out the question.
 
 The server must have **`SEGREGATE_DUTIES=true`**, as the demo assumes ("Approver can also pay:
 No"). It is off by default, and then two checks fail.
@@ -67,33 +71,56 @@ The seed script makes `ada@`, `rita@`, `priya@` and `sam@demo.example` with the 
 Everything goes to `e2e/results/` (git ignores it):
 
 - `rehearsal-<date>.md`: the **Issues** table (# | Role | Screen and step | What happened |
-  Severity | Screenshot), Severity left empty for you, then the skipped and passed steps.
+  Severity | Screenshot), Severity left empty for you; then the skipped steps, the slow
+  steps (over 10 s, Load demo month and AI reading excepted), any screen that needed a
+  second try, the passed steps, and every step with its time.
 - `rehearsal-<date>.html`: every step's desktop screenshot on one page, labelled with role,
-  step and PASS / FAIL, failures first. Open it in a browser and skim.
+  step, time and PASS / FAIL / SKIP (and SLOW), failures first. Open it in a browser and skim.
 - `shots/`: the screenshots themselves.
 - Playwright's HTML report: `npm run report` (or open `results/html-report/index.html`).
   When anything failed, it has each role's trace and video and the failing steps'
   screenshots.
 
-Console errors, page errors and HTTP 5xx responses are listed in the Issues table under the
-step they happened in.
+Console errors, page errors, HTTP 5xx responses and failed API requests are listed in the
+Issues table under the step they happened in. A screen that is not ready in time is loaded
+once more, and listed under "Screens that needed a second try".
 
 ## What it checks
 
+In this order:
+
 - **Admin:** Load demo month; the Simple / Full switch; Settings show the delivery slip rule
-  on; "Approver can also pay" is No; proposes Bluegum's bank details; at the end, the Full
-  view report CSV starts with `Section,Item,Value`, and (locally) Check the mailbox now.
+  on; "Approver can also pay" is No; proposes Bluegum's bank details.
+- **What the agent found** (dashboard): CPS-0388 unknown supplier, invalid ABN; HOS-10482
+  possible duplicate; BG-2026-0951 no purchase order; HOS-10560 no delivery slip yet;
+  HOS-10517 price above the order; BG-2026-0914 and BG-2026-0977 ready to approve; SCP-7731
+  (the sample) billed for more than delivered; SCP-7790 rejected for GST (Invoices page).
 - **Reviewer:** no switch; no Payments, Reconciliation or Reports; 7 invoices to decide; adds
   a sample, pasted text and a PDF (`fixtures/rehearsal-invoice.pdf`), checking what was read
-  (supplier, number, total); SCP-7731 shows 12 / 10 / 12; Decide has no Approve; drafts and
-  sends the supplier query (AUD 84.70); holds HOS-10517 with a note; `?view=full` stays
-  Simple; `?screen=reports` opens the dashboard; Ask about the month-end report is refused
-  with no figures.
-- **Approver:** the header is one row at 1280 px; approves BG-2026-0914 and the bank details;
-  generates a month-end report; no CSV button in Simple view.
+  (supplier, number, total); SCP-7731 shows 12 / 10 / 12 and its delivery slip opens; Decide
+  has no Approve; drafts and sends the supplier query (AUD 84.70); holds HOS-10517 with a
+  note; the bank-detail email in Supplier emails goes to a person (no reply drafted); All
+  invoices search "bluegum", More actions and the Ask presets; Ask "Which invoices are
+  overdue?" names real invoices; `?view=full` stays Simple; `?screen=reports` opens the
+  dashboard; Ask about the month-end report is refused with no figures.
+- **Approver:** the header is one row at 1280 px; "Also waiting for you" shows the supplier
+  query; Decide offers only Approve and Reject (plus More actions); approves BG-2026-0914,
+  whose More actions then show Reverse the approval and Reopen (not clicked); approves the
+  bank details; generates a month-end report and opens a past one; no CSV button.
+- **Payer, before the bank details are approved:** Bluegum defaults to Cheque, with the
+  warning (nothing scheduled).
 - **Separation of duties:** the admin approves BG-2026-0977; the admin's payment run can't
   schedule it, the payer's can.
-- **Payer:** the payment run's warnings; schedules by EFT; admin Run due payments; payment
-  history shows paid; reconciles one statement line; `?screen=reports` opens the dashboard;
-  the Ask refusal.
-- **Phone (390 px):** the approver's dashboard and a review wizard, with no sideways scroll.
+- **Payer:** the payment run's warnings; schedules by EFT; a scheduled payment shows
+  Reschedule and Cancel (not clicked); admin Run due payments; reconciliation: confirm one
+  line, "Not this one" on one, leave one; payment history shows paid; `?screen=reports` opens
+  the dashboard; the Ask refusal.
+- **Admin:** the Full view report CSV starts with `Section,Item,Value`; (locally) Check the
+  mailbox now; nothing was sent outside the simulated outbox.
+- **Recovery:** Load demo month again mid-run, all four back to the dashboard (both times are
+  in the report), the counts reset; then two people on one invoice: the approver approves
+  while the reviewer is deciding, and the reviewer is told it changed.
+- **Phone (390 px), the approver:** the dashboard, the nav row scrolls sideways, approves
+  BG-2026-0977 end to end, and Invoices, Suppliers, Reconciliation and Reports, with no
+  sideways page scroll anywhere.
+- **Final:** every screen loaded on the first try; no HTTP 5xx or failed requests.

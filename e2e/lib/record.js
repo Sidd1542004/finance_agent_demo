@@ -1,30 +1,41 @@
 // What the rehearsal saw: one entry per step (passed, failed or skipped, with its
 // screenshot) and every console error, page error and HTTP 5xx with the step it
-// happened in. Written at the end as results/rehearsal-<date>.md (the Issues table)
+// happened in, how long each step took, and any screen that did not load on the first
+// try. Written at the end as results/rehearsal-<date>.md (the Issues table, slow steps)
 // and results/rehearsal-<date>.html (every screenshot, failures first).
+
+/** A step slower than this is flagged in the report (Load demo month and AI reading excepted). */
+export const SLOW_MS = 10000;
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 export function createRecord(dir) {
-  const steps = []; // { n, role, step, status: 'pass' | 'fail' | 'skip', what: [], shot }
+  const steps = []; // { n, role, step, status: 'pass' | 'fail' | 'skip', what: [], shot, ms, slowOk }
   const issues = []; // { role, step, what }
-  let current = { role: 'setup', step: 'start' };
+  const retries = []; // { role, step, what }: a screen that needed a second try
+  let current = { role: 'setup', step: 'start', allow: null };
   fs.mkdirSync(path.join(dir, 'shots'), { recursive: true });
 
   return {
     steps,
     issues,
+    retries,
     dir,
     get current() {
       return current;
     },
-    begin(role, step) {
-      current = { role, step };
+    begin(role, step, allow = null) {
+      current = { role, step, allow };
     },
-    /** A console error, page error or HTTP 5xx, filed under the step running now. */
+    /** A console error, page error or HTTP 5xx, filed under the step running now (unless the step expects it). */
     problem(role, what) {
+      if (current.allow && current.allow.test(what)) return;
       issues.push({ role, step: current.step, what });
+    },
+    /** A screen that did not load on the first try (it was loaded again). */
+    retry(role, what) {
+      retries.push({ role, step: current.step, what });
     },
     add(entry) {
       const n = steps.length + 1;
@@ -43,6 +54,8 @@ export function createRecord(dir) {
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const secs = (ms) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} s` : '');
+const isSlow = (s) => Number.isFinite(s.ms) && s.ms > SLOW_MS && !s.slowOk;
 const cell = (s) =>
   String(s ?? '')
     .replace(/\|/g, '\\|')
@@ -56,6 +69,7 @@ export function writeReports(record, { base, date, startedAt, ai }) {
   const failed = steps.filter((s) => s.status === 'fail');
   const skipped = steps.filter((s) => s.status === 'skip');
   const passed = steps.filter((s) => s.status === 'pass');
+  const slow = steps.filter(isSlow);
 
   // The Issues table: each failed step's findings, then every console/page/HTTP problem.
   const rows = [];
@@ -78,9 +92,23 @@ export function writeReports(record, { base, date, startedAt, ai }) {
       : ['| | | | No issues. | | |']),
     '',
     ...(skipped.length ? ['## Skipped', '', ...skipped.map((s) => `- ${s.role}: ${s.step} (${s.what.join(' ') || 'skipped'})`), ''] : []),
+    `## Slow steps (over ${SLOW_MS / 1000} s, Load demo month and AI reading excepted)`,
+    '',
+    ...(slow.length ? slow.map((s) => `- ${s.role}: ${s.step}: ${secs(s.ms)} (${s.status})`) : ['None.']),
+    '',
+    '## Screens that needed a second try',
+    '',
+    ...(record.retries.length ? record.retries.map((r) => `- ${r.role}: ${r.step}: ${r.what}`) : ['None: every screen loaded on the first try.']),
+    '',
     '## Passed',
     '',
-    ...passed.map((s) => `- ${s.role}: ${s.step}`),
+    ...passed.map((s) => `- ${s.role}: ${s.step} (${secs(s.ms)})${s.what.length ? `: ${s.what.join(' ')}` : ''}`),
+    '',
+    '## Every step and its time',
+    '',
+    '| # | Role | Step | Result | Time |',
+    '| --- | --- | --- | --- | --- |',
+    ...steps.map((s) => `| ${s.n} | ${cell(s.role)} | ${cell(s.step)} | ${s.status.toUpperCase()} | ${secs(s.ms)}${isSlow(s) ? ' (slow)' : ''} |`),
     '',
   ].join('\n');
   const mdFile = path.join(dir, `rehearsal-${date}.md`);
@@ -89,7 +117,7 @@ export function writeReports(record, { base, date, startedAt, ai }) {
   const order = [...failed, ...skipped, ...passed];
   const card = (s) => `
     <figure class="${s.status}">
-      <figcaption><b class="tag">${s.status.toUpperCase()}</b> <span>#${s.n} · ${esc(s.role)} · ${esc(s.step)}</span>
+      <figcaption><b class="tag">${s.status.toUpperCase()}</b>${isSlow(s) ? ' <b class="tag slow">SLOW</b>' : ''} <span>#${s.n} · ${esc(s.role)} · ${esc(s.step)} · ${secs(s.ms)}</span>
         ${s.what.length ? `<ul>${s.what.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}</figcaption>
       ${s.shot ? `<a href="${esc(s.shot.replace(/\\/g, '/'))}"><img loading="lazy" src="${esc(s.shot.replace(/\\/g, '/'))}" alt="${esc(`${s.role}: ${s.step}`)}"></a>` : '<p class="none">No screenshot.</p>'}
     </figure>`;
@@ -103,16 +131,16 @@ export function writeReports(record, { base, date, startedAt, ai }) {
   h1 { margin: 0 0 4px; } .lead { margin: 0 0 20px; color: #435466; }
   figure { margin: 0 0 24px; background: #fff; border: 1px solid #d5dde5; border-left: 6px solid var(--pass); border-radius: 8px; overflow: hidden; }
   figure.fail { border-left-color: var(--fail); } figure.skip { border-left-color: var(--skip); }
-  figcaption { padding: 10px 14px; } figcaption ul { margin: 6px 0 0; padding-left: 20px; color: var(--fail); }
+  figcaption { padding: 10px 14px; } figcaption ul { margin: 6px 0 0; padding-left: 20px; color: var(--fail); } .pass figcaption ul { color: #435466; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--pass-bg); color: var(--pass); }
-  .fail .tag { background: var(--fail-bg); color: var(--fail); } .skip .tag { background: var(--skip-bg); color: var(--skip); }
+  .fail .tag { background: var(--fail-bg); color: var(--fail); } .skip .tag { background: var(--skip-bg); color: var(--skip); } .tag.slow { background: var(--skip-bg); color: var(--skip); }
   img { display: block; width: 100%; height: auto; border-top: 1px solid #e3e8ee; } .none { padding: 0 14px 12px; color: #6b7a89; }
 </style></head><body><main>
 <h1>Rehearsal ${esc(date)}</h1>
-<p class="lead">${esc(base)} · AI reader ${esc(ai)} · ${steps.length} steps in ${minutes} min: <b>${failed.length} failed</b>, ${skipped.length} skipped, ${passed.length} passed. Failures first.</p>
+<p class="lead">${esc(base)} · AI reader ${esc(ai)} · ${steps.length} steps in ${minutes} min: <b>${failed.length} failed</b>, ${skipped.length} skipped, ${passed.length} passed, ${slow.length} slow (over ${SLOW_MS / 1000} s). Failures first.</p>
 ${order.map(card).join('\n')}
 </main></body></html>`;
   const htmlFile = path.join(dir, `rehearsal-${date}.html`);
   fs.writeFileSync(htmlFile, html);
-  return { mdFile, htmlFile, failed: failed.length, issues: issues.length };
+  return { mdFile, htmlFile, failed: failed.length, issues: issues.length, slow: slow.length };
 }
