@@ -31,7 +31,10 @@ test('payment run, rule off: both may schedule it', () => {
 });
 
 test('payment run: blocked by the invoice, missing, or not the role', () => {
-  assert.deepEqual(scheduleState({ ...action(), enabled: false, reason: 'Not allowed while the invoice is Approved.' }), { allowed: false, reason: 'Not allowed while the invoice is Approved.' });
+  assert.deepEqual(scheduleState({ ...action(), enabled: false, reason: 'Not allowed while the invoice is Approved.' }), {
+    allowed: false,
+    reason: 'Not allowed while the invoice is Approved.',
+  });
   assert.deepEqual(scheduleState(undefined), { allowed: false, reason: null });
   assert.equal(scheduleState(action({ permitted: false })).allowed, false, 'no payer role');
 });

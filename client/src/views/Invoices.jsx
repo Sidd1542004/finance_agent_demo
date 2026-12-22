@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { money, abn, acn, day, when, zoned, hasRole, STATUS, AWAITING_DECISION, TO_PAY, PAYMENT_STATUS, BANK_STATUS, NOTICE_KIND, ROLE_LABEL, notPermittedText } from '../format.js';
+import {
+  money,
+  abn,
+  acn,
+  day,
+  when,
+  zoned,
+  hasRole,
+  STATUS,
+  AWAITING_DECISION,
+  TO_PAY,
+  PAYMENT_STATUS,
+  BANK_STATUS,
+  NOTICE_KIND,
+  ROLE_LABEL,
+  notPermittedText,
+} from '../format.js';
 import { Rail, CheckIcon, AuditTrail, LoadMore, RoleNote, PAGE_SIZE, useBusy } from '../shared.jsx';
 import { documentBlobProblem, fileSize, documentButtons, opensInNewTab } from '../documentView.js';
 import { checkedAtText } from '../policyForm.js';
@@ -1587,7 +1603,15 @@ function Actions({ data, busy, onAct, user }) {
               className={`btn ${PRIMARY.includes(a.id) ? 'btn-primary' : DANGER.includes(a.id) ? 'btn-danger' : 'btn-outline'}${a.permitted === false ? ' is-disabled' : ''}`}
               disabled={working}
               onClick={() => start(a)}
-              title={a.permitted === false ? (a.blockedBy === 'segregation_of_duties' ? a.reason : `Needs the ${ROLE_LABEL[a.role] || a.role} role`) : a.noteRequired ? 'Needs a note' : undefined}
+              title={
+                a.permitted === false
+                  ? a.blockedBy === 'segregation_of_duties'
+                    ? a.reason
+                    : `Needs the ${ROLE_LABEL[a.role] || a.role} role`
+                  : a.noteRequired
+                    ? 'Needs a note'
+                    : undefined
+              }
             >
               {busy === a.id ? 'Working…' : a.id === 'approve_received' && partial ? `${a.label} (${money(partial.total, cur)})` : a.label}
               {a.noteRequired ? ' *' : ''}
