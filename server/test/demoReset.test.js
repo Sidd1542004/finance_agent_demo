@@ -264,6 +264,7 @@ test('the reset scope is the documented demo data; users, sessions, settings (in
     'IngestionItem',
     'Invoice',
     'InvoiceDocument',
+    'OrchestratorRun',
     'OrchestratorThread',
     'OutboxMessage',
     'Payment',
@@ -272,6 +273,7 @@ test('the reset scope is the documented demo data; users, sessions, settings (in
     'SimBankAccount',
     'SimBankAttempt',
     'SimBankTransaction',
+    'SupplierDispute',
     'SupplierHint',
     'VendorQuery',
   ]);

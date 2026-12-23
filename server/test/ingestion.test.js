@@ -21,14 +21,18 @@ const ENCRYPTED = Buffer.concat([CLEAN, Buffer.from('\ntrailer\n<< /Encrypt 9 0 
 const NOT_A_PDF = Buffer.from('<html>this is not a pdf</html>'.repeat(50));
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(12 * 1024)]);
 
-const t = await startApp({ SEGREGATE_DUTIES: 'true' });
+// Time limits are injected, not real: a slow machine must not cut a sync short.
+// The production defaults (40 s a sync, 270 s a request) are unchanged; the one
+// test that checks the limits drives them with this file's clock.
+const TEST_BUDGET_MS = 60 * 60 * 1000;
+const t = await startApp({ SEGREGATE_DUTIES: 'true', REQUEST_BUDGET_SECONDS: String(TEST_BUDGET_MS / 1000) });
 test.after(t.stop);
 
 const { configureIngestion } = await import('../src/services/ingestion.js');
 const { config } = await import('../src/config.js');
 const { createSealer } = await import('../src/ingestion/secrets.js');
 const { triage, checkFile, safeFilename, senderAllowed, addressOf } = await import('../src/ingestion/attachments.js');
-const { Invoice, Payment, PaymentJob, IngestionItem, IngestionSource, AuditEvent, InvoiceDocument } = await import('../src/models/index.js');
+const { Invoice, Payment, PaymentJob, IngestionItem, IngestionSource, AuditEvent, InvoiceDocument, AgentRun } = await import('../src/models/index.js');
 const { CSRF_REFUSED } = await import('../src/auth/middleware.js');
 const { renderInvoiceText, sampleInvoices } = await import('../src/seed/data.js');
 
@@ -214,8 +218,9 @@ const cfg = {
   maxAttachmentBytes: 2 * 1024 * 1024,
   maxPerRun: 20,
   maxAttempts: 3,
+  budgetSeconds: TEST_BUDGET_MS / 1000,
 };
-const service = configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+const service = configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
 
 const admin = await t.signIn('admin');
 const reviewer = await t.signIn('reviewer');
@@ -293,19 +298,26 @@ test('refresh tokens are encrypted; a different key or tampering is detected', (
 
 // ---------- authorisation ----------
 
-test('only administrators see or change ingestion; signed out is 401; changes need the CSRF header', async () => {
+test('only administrators see or change ingestion (reviewers may only sync); signed out is 401; changes need the CSRF header', async () => {
   const anon = t.client();
   assert.equal((await anon.get('/api/ingestion')).status, 401);
   assert.equal((await anon.post('/api/ingestion/gmail/sync')).status, 401);
+  assert.equal((await anon.get('/api/ingestion/mailboxes')).status, 401);
   for (const [who, c] of Object.entries({ reviewer, approver, payer })) {
     assert.equal((await c.get('/api/ingestion')).status, 403, who);
     assert.equal((await c.get('/api/ingestion/items')).status, 403, who);
     assert.equal((await c.post('/api/ingestion/gmail/connect')).status, 403, who);
     assert.equal((await c.post('/api/ingestion/gmail/disconnect')).status, 403, who);
     assert.equal((await c.put('/api/ingestion/gmail/enabled', { enabled: true })).status, 403, who);
-    assert.equal((await c.post('/api/ingestion/gmail/sync')).status, 403, who);
     assert.equal((await c.post('/api/ingestion/items/0123456789abcdef01234567/retry')).status, 403, who);
   }
+  // The sync and the list of mailboxes: reviewers yes (see "a reviewer may sync"), approvers and payers no.
+  for (const [who, c] of Object.entries({ approver, payer })) {
+    assert.equal((await c.post('/api/ingestion/gmail/sync')).status, 403, who);
+    assert.equal((await c.get('/api/ingestion/mailboxes')).status, 403, who);
+  }
+  assert.notEqual((await reviewer.post('/api/ingestion/gmail/sync')).status, 403);
+  assert.equal((await reviewer.post('/api/ingestion/gmail/sync', {}, { csrf: false })).status, 403, 'the CSRF header still applies');
   const noCsrf = await admin.post('/api/ingestion/gmail/connect', {}, { csrf: false });
   assert.equal(noCsrf.status, 403);
   assert.equal(noCsrf.data.error, CSRF_REFUSED);
@@ -560,6 +572,129 @@ test('a failed AI read is retried later and then imported, without a second invo
   assert.equal((await ingestionAudit('invoice_created')).filter((e) => e.subjectId === String(item._id)).length, 1);
 });
 
+// ---------- a reviewer syncs ----------
+
+test('a reviewer may sync the mailbox (Sync inbox now), with the same audit entries, and see which mailboxes exist', async () => {
+  google.add({ id: 'm-rev-1', parts: [pdf('1', 'reviewer-sync.pdf', Buffer.concat([NO_PO, Buffer.from('\n%% rev-1\n')]))] });
+  const res = await reviewer.post('/api/ingestion/gmail/sync');
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.imported, 1, JSON.stringify(res.data));
+  assert.deepEqual(
+    res.data.items.map((i) => [i.filename, i.status]),
+    [['reviewer-sync.pdf', 'imported']],
+  );
+  const last = async (action) => (await ingestionAudit(action)).sort((a, b) => new Date(a.at) - new Date(b.at)).at(-1);
+  const requested = await last('sync_requested');
+  assert.deepEqual([requested.actor, requested.actorId, requested.detail], ['Rita Reviewer', String(reviewer.user.id), 'Sync inbox now.']);
+  const completed = await last('sync_completed');
+  assert.equal(completed.actor, 'Rita Reviewer');
+  assert.match(completed.detail, /^Manual sync: 1 new email\(s\), 1 imported/);
+
+  const boxes = await reviewer.get('/api/ingestion/mailboxes');
+  assert.equal(boxes.status, 200);
+  const gmail = boxes.data.providers.find((p) => p.provider === 'gmail');
+  assert.deepEqual(Object.keys(gmail).sort(), ['account', 'label', 'provider', 'state'], 'nothing about tokens, settings or errors');
+  assert.deepEqual([gmail.label, gmail.state, gmail.account], ['Gmail', 'connected', 'ap@meridian.example']);
+  // An administrator still may, as before.
+  assert.equal((await admin.post('/api/ingestion/gmail/sync')).status, 200);
+  assert.equal((await admin.get('/api/ingestion/mailboxes')).status, 200);
+});
+
+// ---------- an import cut off after the invoice was created (18 Nov) ----------
+
+/**
+ * Import one email whose attachment gets as far as the invoice record and then
+ * stops: the agent never runs. `stop` says what the stopped process left behind.
+ */
+async function importThenStop(messageId, filename, data, stop) {
+  configureIngestion({
+    cfg,
+    fetchImpl: routeFetch,
+    vision,
+    now,
+    requestBudgetMs: TEST_BUDGET_MS,
+    log: quietLog,
+    process: async () => {
+      throw new Error('the server stopped here');
+    },
+  });
+  try {
+    google.add({ id: messageId, parts: [pdf('1', filename, data)] });
+    await admin.post('/api/ingestion/gmail/sync');
+  } finally {
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
+  }
+  const item = (await items({ messageId }))[0];
+  const leftover = await Invoice.findOne({ 'source.email.itemId': String(item._id) }).lean();
+  assert.equal(leftover.status, 'received', 'the invoice record exists, still Received');
+  assert.equal(await AgentRun.countDocuments({ invoiceId: leftover._id }), 0, 'no agent run');
+  if (stop === 'before the link') {
+    // As found on 18 Nov: the process ended before the email was linked to its invoice
+    // or the file stored, with nothing recorded; the item stays claimed until its lease runs out.
+    await IngestionItem.updateOne(
+      { _id: item._id },
+      { $set: { status: 'processing', leaseUntil: new Date(Date.now() - 1000), invoiceId: null, reason: null, nextAttemptAt: null, finishedAt: null } },
+    );
+    await InvoiceDocument.deleteOne({ invoiceId: leftover._id });
+  }
+  return { item, leftover };
+}
+
+test('an import cut off before it was linked is finished by the next sync, not called a duplicate of its own invoice', async () => {
+  const { item, leftover } = await importThenStop('m-cut-1', 'SCP-7802_corrected_invoice.pdf', Buffer.concat([QTY, Buffer.from('\n%% cut-1\n')]), 'before the link');
+  const invoices = await Invoice.countDocuments();
+
+  const res = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.imported, 1, JSON.stringify(res.data));
+  assert.equal(res.data.duplicates, 0);
+  assert.deepEqual(
+    res.data.items.map((x) => [x.id, x.status, x.invoiceId]),
+    [[String(item._id), 'imported', String(leftover._id)]],
+  );
+
+  const after = (await items({ messageId: 'm-cut-1' }))[0];
+  assert.equal(after.status, 'imported');
+  assert.equal(String(after.invoiceId), String(leftover._id), 'linked to the invoice it created');
+  assert.notEqual(String(after.duplicateOf), String(leftover._id), 'not a duplicate of its own invoice');
+  const inv = await Invoice.findById(leftover._id).lean();
+  assert.ok(!['received', 'processing'].includes(inv.status), `the agent read it: ${inv.status}`);
+  assert.notEqual(inv.status, 'approved');
+  assert.equal(await AgentRun.countDocuments({ invoiceId: leftover._id }), 1, 'one agent run');
+  assert.equal(await Invoice.countDocuments(), invoices, 'no second invoice');
+  assert.ok(await InvoiceDocument.exists({ invoiceId: leftover._id }), 'the original file is stored');
+  assert.equal((await ingestionAudit('import_resumed')).filter((e) => e.subjectId === String(item._id)).length, 1);
+});
+
+test('an import cut off after it was linked: the retry runs the agent on the Received invoice', async () => {
+  const { item, leftover } = await importThenStop('m-cut-2', 'cut-2.pdf', Buffer.concat([QTY, Buffer.from('\n%% cut-2\n')]), 'after the link');
+  assert.equal(String(item.invoiceId), String(leftover._id));
+  assert.equal(item.status, 'failed');
+
+  const retry = await admin.post(`/api/ingestion/items/${item._id}/retry`);
+  assert.equal(retry.status, 200, JSON.stringify(retry.data));
+  assert.equal(retry.data.item.status, 'imported');
+  const inv = await Invoice.findById(leftover._id).lean();
+  assert.ok(!['received', 'processing'].includes(inv.status), `the agent read it: ${inv.status}`);
+  assert.equal(await AgentRun.countDocuments({ invoiceId: leftover._id }), 1);
+});
+
+test('the same file in another email is still a duplicate, even of an invoice whose import was resumed', async () => {
+  const first = (await items({ messageId: 'm-cut-1' }))[0];
+  const invoices = await Invoice.countDocuments();
+  google.add({ id: 'm-cut-1-again', parts: [pdf('1', 'SCP-7802_corrected_invoice.pdf', Buffer.concat([QTY, Buffer.from('\n%% cut-1\n')]))] });
+  const res = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(res.data.duplicates, 1, JSON.stringify(res.data));
+  const dup = (await items({ messageId: 'm-cut-1-again' }))[0];
+  assert.equal(dup.status, 'duplicate');
+  assert.equal(String(dup.duplicateOf), String(first.invoiceId));
+  assert.deepEqual(
+    res.data.items.map((x) => [x.status, x.duplicateOf]),
+    [['duplicate', String(first.invoiceId)]],
+  );
+  assert.equal(await Invoice.countDocuments(), invoices, 'no new invoice');
+});
+
 test('when the agent fails on a created invoice, the retry re-runs it instead of creating another', async () => {
   let failOnce = true;
   const { processInvoice } = await import('../src/services/invoices.js');
@@ -568,6 +703,7 @@ test('when the agent fails on a created invoice, the retry re-runs it instead of
     fetchImpl: routeFetch,
     vision,
     now,
+    requestBudgetMs: TEST_BUDGET_MS,
     log: quietLog,
     process: async (invoice, opts) => {
       if (failOnce) {
@@ -596,7 +732,7 @@ test('when the agent fails on a created invoice, the retry re-runs it instead of
     // Only failed items can be retried.
     assert.equal((await admin.post(`/api/ingestion/items/${item._id}/retry`)).status, 409);
   } finally {
-    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
   }
 });
 
@@ -630,7 +766,41 @@ test('a sync is bounded like a request: the AI reader only ever gets the time le
     // Within the 4 s budget (it may already be spent on a slow machine: then the AI reader is not called at all).
     for (const left of seen) assert.ok(Number.isFinite(left) && left <= 4000, `time left ${left} ms`);
   } finally {
-    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, log: quietLog });
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
+  }
+});
+
+test('the sync budget (40 s, the production default) stops new work once spent; the next sync picks up the rest', async () => {
+  // The clock is this file's, not the machine's: each import "takes" 41 s, so the
+  // result is the same on a fast or a slow machine.
+  const { processInvoice } = await import('../src/services/invoices.js');
+  configureIngestion({
+    cfg: { ...cfg, budgetSeconds: 40 },
+    fetchImpl: routeFetch,
+    vision,
+    now,
+    requestBudgetMs: TEST_BUDGET_MS,
+    log: quietLog,
+    process: async (invoice, opts) => {
+      const done = await processInvoice(invoice, opts);
+      clockOffset += 41 * 1000;
+      return done;
+    },
+  });
+  try {
+    google.add({ id: 'm-budget-1', parts: [pdf('1', 'INV-000003-b1.pdf', Buffer.concat([NO_PO, Buffer.from('\n%% b1\n')]))] });
+    google.add({ id: 'm-budget-2', parts: [pdf('1', 'INV-000003-b2.pdf', Buffer.concat([NO_PO, Buffer.from('\n%% b2\n')]))] });
+    const first = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    const after = async () => (await items({ messageId: { $in: ['m-budget-1', 'm-budget-2'] } })).map((x) => x.status).sort();
+    assert.deepEqual(await after(), ['imported', 'pending'], 'one imported, the other waits: the budget was spent');
+
+    const second = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(second.status, 200, JSON.stringify(second.data));
+    assert.deepEqual(await after(), ['imported', 'imported'], 'the next sync imports the one that waited');
+  } finally {
+    clockOffset = 0;
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
   }
 });
 

@@ -8,10 +8,51 @@
 import { Invoice } from '../models/index.js';
 import { sampleInvoices, renderInvoiceText } from '../seed/data.js';
 import { resetEverything } from '../seed/seed.js';
-import { processInvoice, performInvoiceAction } from './invoices.js';
+import { processInvoice, performInvoiceAction, extractor, readerFallback } from './invoices.js';
 import { recordAudit } from './runs.js';
 import { systemActor } from '../auth/roles.js';
 import { createTimeline, withTimeline } from '../clock.js';
+import { timeLeftMs } from '../llm/deadline.js';
+
+// ---------- the AI reader, patient with rate limits (demo loader only) ----------
+//
+// The loader reads ten invoices with the AI reader one after the other, in one
+// request. Groq's per-minute limits can refuse some of those calls (429); the
+// Groq client's own two short retries (8 s at most each) are not always enough,
+// and the invoice was then read by the rules reader and flagged "AI reader
+// unavailable" (seen on 18 Nov: the 9th invoice of a load). So the loader spaces
+// its calls and, on a rate limit, waits as long as Groq asks and tries again,
+// while the request has time for it. If it runs out (not normal conditions), the
+// usual fallback applies. Uploads and email imports are not affected.
+
+export const PATIENCE = { gapMs: 1000, maxOneWaitMs: 30000, maxWaitMs: 150000, reserveMs: 20000 };
+const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `extract` wrapped for the loader: calls at least `gapMs` apart; a rate limit is waited out and retried. */
+export function patientReader(extract, { sleep = sleepFor, now = Date.now, ...limits } = {}) {
+  const { gapMs, maxOneWaitMs, maxWaitMs, reserveMs } = { ...PATIENCE, ...limits };
+  let lastCall = -Infinity;
+  let waited = 0; // across the whole load
+  return async (text, opts) => {
+    for (let attempt = 1; ; attempt += 1) {
+      const gap = lastCall + gapMs - now();
+      if (gap > 0) await sleep(gap);
+      lastCall = now();
+      try {
+        return await extract(text, opts);
+      } catch (err) {
+        if (err?.code !== 'rate_limit') throw err;
+        const wait = Math.min(maxOneWaitMs, Math.max(1000, err.retryAfterMs ?? 2000 * 2 ** (attempt - 1)));
+        if (waited + wait > maxWaitMs || timeLeftMs(now()) - wait < reserveMs) throw err;
+        waited += wait;
+        await sleep(wait);
+      }
+    }
+  };
+}
+
+/** The reader for one load: the patient AI reader with its usual fallback, or none (no AI reader: the rules reader, as before). */
+export const demoReader = () => (extractor.mode === 'groq' ? { extract: patientReader(extractor.extract), fallback: readerFallback() } : null);
 
 // Internal demo actors, used only by this loader (they are not accounts and
 // cannot sign in). Two people, so approving and paying stay separate.
@@ -30,7 +71,7 @@ export function receivedAfter(invoiceDate) {
   return new Date(Date.UTC(Number(y), MONTHS[mon], Number(d) + 1, 0, 30)).toISOString();
 }
 export const DEMO_TIMELINE = Object.freeze({
-  duplicateReceived: '2026-10-05T00:30:00.000Z', // HOS-10482 sent again
+  duplicateReceived: '2026-10-07T00:30:00.000Z', // HOS-10482 sent again, after every sample
   approveClean: '2026-09-29T01:00:00.000Z', // HOS-10482, cheque dated 2026-10-02
   scheduleClean: '2026-09-29T03:00:00.000Z',
   approveQuantity: '2026-09-30T01:00:00.000Z', // SCP-7731, cheque dated 2026-10-03
@@ -38,8 +79,8 @@ export const DEMO_TIMELINE = Object.freeze({
   rejectGst: '2026-10-05T01:00:00.000Z', // SCP-7790, received 2026-10-02
 });
 
-// `by`: the administrator who pressed Load demo month.
-export async function loadDemoMonth(by = null) {
+// `by`: the administrator who pressed Load demo month. `reader`: for the tests.
+export async function loadDemoMonth(by = null, { reader = demoReader() } = {}) {
   await resetEverything();
   // Pressing the button happens now, so this entry keeps the real time.
   await recordAudit({
@@ -51,14 +92,14 @@ export async function loadDemoMonth(by = null) {
     detail: 'Everything was deleted and the demo month loaded. The audit log is kept.',
   });
   const timeline = createTimeline();
-  return withTimeline(timeline, () => loadSamples(timeline));
+  return withTimeline(timeline, () => loadSamples(timeline, reader));
 }
 
-async function loadSamples(timeline) {
+async function loadSamples(timeline, reader) {
   const ids = {};
   const submit = async (sample) => {
     const invoice = await Invoice.create({ source: { kind: 'sample', sampleId: sample.id, filename: `${sample.invoiceNumber}.txt` }, rawText: renderInvoiceText(sample) });
-    await processInvoice(invoice);
+    await processInvoice(invoice, { reader });
     return invoice._id;
   };
   // Received in the order they are processed: duplicate and quantity checks look
@@ -69,7 +110,8 @@ async function loadSamples(timeline) {
     timeline.at(new Date(last).toISOString());
     ids[sample.id] = await submit(sample);
   }
-  timeline.at(DEMO_TIMELINE.duplicateReceived);
+  // The copy is processed last, so it is received last too (never before a sample processed earlier).
+  timeline.at(new Date(Math.max(new Date(DEMO_TIMELINE.duplicateReceived).getTime(), last + 60 * 60 * 1000)).toISOString());
   await submit(sampleInvoices.find((s) => s.id === 'clean')); // the same invoice again, to show duplicate detection
 
   // What people would do next. The agent approves nothing: every approval and

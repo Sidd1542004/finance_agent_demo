@@ -21,7 +21,7 @@
 import crypto from 'node:crypto';
 
 import { config as appConfig } from '../config.js';
-import { IngestionSource, IngestionItem, Invoice } from '../models/index.js';
+import { IngestionSource, IngestionItem, Invoice, AgentRun } from '../models/index.js';
 import { createSealer, randomToken, sha256Hex, pkceChallenge, SecretError } from '../ingestion/secrets.js';
 import { ProviderError } from '../ingestion/http.js';
 import { triage, checkFile, sha256, senderAllowed } from '../ingestion/attachments.js';
@@ -159,6 +159,20 @@ export function createIngestion({
         maxAttempts: cfg.maxAttempts,
       },
     };
+  }
+
+  /**
+   * For whoever may sync (reviewers, administrators): each mailbox that is set up,
+   * its state and address. Nothing about tokens, settings, errors or counts.
+   */
+  async function mailboxes(user) {
+    requireActor(user, 'reviewer');
+    const out = [];
+    for (const name of Object.keys(providers)) {
+      const doc = await IngestionSource.findById(name).select('status enabled account').lean();
+      out.push({ provider: name, label: providers[name].label, state: stateOf(name, doc), account: doc?.account || null });
+    }
+    return { providers: out };
   }
 
   // ----- connecting -----
@@ -446,14 +460,33 @@ export function createIngestion({
     return done;
   }
 
+  /**
+   * An earlier attempt for this email already created the invoice: finish that
+   * import instead of creating another. The agent runs again if it failed, and
+   * runs for the first time if the attempt was cut off before it started (the
+   * invoice still "Received" with no agent run). Claimed with compare-and-set on
+   * the status, so it runs once even if a person presses Process again meanwhile.
+   */
+  async function resumeImport(item, invoiceId, buffer = null) {
+    const existing = await Invoice.findById(invoiceId);
+    if (existing?.status === 'failed') await runAgent(existing);
+    else if (existing?.status === 'received' && !(await AgentRun.exists({ invoiceId }))) {
+      const claimed = await Invoice.updateOne({ _id: invoiceId, status: 'received' }, { $set: { status: 'processing' } });
+      if (claimed.modifiedCount) {
+        if (buffer) await keepDocument(invoiceId, { buffer, filename: item.filename });
+        await note(item.provider, 'import_resumed', {
+          subjectId: item._id,
+          detail: `Invoice ${invoiceId} from ${item.filename} was left in Received by an interrupted import; it is now linked to this email and sent to the agent.`,
+        });
+        await runAgent(await Invoice.findById(invoiceId));
+      }
+    }
+    return finish(item, invoiceId);
+  }
+
   async function processClaimed(item) {
     const name = item.provider;
-    // An earlier attempt already created the invoice: run the agent on it again instead of creating another.
-    if (item.invoiceId) {
-      const existing = await Invoice.findById(item.invoiceId);
-      if (existing?.status === 'failed') await runAgent(existing);
-      return finish(item, item.invoiceId);
-    }
+    if (item.invoiceId) return resumeImport(item, item.invoiceId);
 
     let buffer;
     try {
@@ -474,8 +507,17 @@ export function createIngestion({
 
     const hash = sha256(buffer);
     await IngestionItem.updateOne({ _id: item._id }, { $set: { sha256: hash, size: buffer.length } });
-    const same = await Invoice.findOne({ 'source.fileHash': hash }).select('_id').lean();
-    if (same) return markDuplicateFile(item, same._id);
+    const same = await Invoice.findOne({ 'source.fileHash': hash }).select('_id source.email.itemId').lean();
+    if (same) {
+      // This email's own invoice, left by an attempt that was cut off before it was
+      // linked here: link it and finish the import. Any other invoice with the same
+      // file (another email, an upload) makes this one a duplicate.
+      if (same.source?.email?.itemId === String(item._id)) {
+        await IngestionItem.updateOne({ _id: item._id }, { $set: { invoiceId: same._id } });
+        return resumeImport(item, same._id, buffer);
+      }
+      return markDuplicateFile(item, same._id);
+    }
 
     if (kind !== 'pdf' && !vision) return failItem(item, 'Scans and photos need the AI reader: set GROQ_API_KEY, then retry.');
     let reading;
@@ -560,6 +602,17 @@ export function createIngestion({
     else if (s === 'duplicate') result.duplicates += 1;
     else if (s === 'rejected') result.rejected += 1;
     else if (s === 'failed') result.failed += 1;
+    // What became of each attachment in this sync, for whoever started it (Simple mode's Add an invoice).
+    if (result.items && done) {
+      result.items.push({
+        id: String(done._id),
+        filename: done.filename,
+        status: s,
+        invoiceId: done.invoiceId ? String(done.invoiceId) : null,
+        duplicateOf: done.duplicateOf ? String(done.duplicateOf) : null,
+        reason: done.reason || null,
+      });
+    }
     return done;
   }
 
@@ -571,7 +624,8 @@ export function createIngestion({
   const sync = (name, opts) => withDeadline(Date.now() + requestBudgetMs, () => syncNow(name, opts));
 
   async function syncNow(name, { trigger = 'manual', user = null } = {}) {
-    if (trigger !== 'cron') requireActor(user, 'admin');
+    // Sync inbox now: reviewers too (they add invoices); connecting, settings and retries stay with administrators.
+    if (trigger !== 'cron') requireActor(user, 'reviewer');
     providerFor(name);
     const doc = await IngestionSource.findById(name).lean();
     const result = {
@@ -585,6 +639,7 @@ export function createIngestion({
       rejected: 0,
       failed: 0,
       withoutInvoice: 0,
+      items: [],
       complete: false,
       error: null,
     };
@@ -763,7 +818,7 @@ export function createIngestion({
     return { item: view };
   }
 
-  return { status, startConnect, completeConnect, disconnect, setEnabled, sync, cronTick, listItems, retry, configProblem, providers, redirectBase: cfg.redirectBase };
+  return { status, mailboxes, startConnect, completeConnect, disconnect, setEnabled, sync, cronTick, listItems, retry, configProblem, providers, redirectBase: cfg.redirectBase };
 }
 
 // The app's instance. Tests replace it with configureIngestion({ fetchImpl, vision, cfg, ... }).

@@ -10,7 +10,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "seed": "node src/seed/seed.js",
-    "test": "node --test",
+    "test": "node --import ./test-support/isolate.js --test",
     "create-admin": "node src/scripts/create-admin.js",
     "migrate": "node src/scripts/migrate.js"
   },

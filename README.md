@@ -186,6 +186,103 @@ To run it the way Vercel does, on one port: `npm run build --prefix client`, the
 month, a PDF upload, a bank statement and the month-end report against any deployment.
 It resets the data, so only use it on a demo.
 
+## Simple mode: the dashboard
+
+After sign-in everyone lands on Simple mode's dashboard ("Command centre"), built from
+`GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part):
+
+- **Navigation by role**: Dashboard and Suppliers for everyone (reviewers read only);
+  Invoices (reviewer, approver, payer); Payments (payer, approver); Reconciliation (payer,
+  approver); Reports (approver, admin). Each opens its Simple-mode page or wizard (below).
+- **Four key figures**: overdue (amount, count, oldest due date); decisions waiting for you,
+  split into ready (the agent found nothing) and need a look; problems caught before payment
+  (distinct invoices and their value in the busiest 30 days of the last 90); and handled by
+  the agent (invoices checked, hours saved as an **estimate** at 6 minutes per invoice).
+- **Decisions waiting for you**: only the invoices this person may act on now (the
+  lifecycle's allowed actions and segregation of duties), in the queue's order, each with
+  what the agent found (green ready, amber needs a check, red suspicious) and **Review**,
+  which opens the review wizard; **Review all in order** walks the queue.
+- **On the right**: other tasks waiting (supplier emails, queries to suppliers, bank-detail
+  changes, payments to schedule), problems caught by value, and for payers, approvers and
+  administrators the unmatched bank statement lines and the approved payments due in the next
+  7 days (overdue ones included). **Check the mailbox** and **Add an invoice** for reviewers.
+
+Nothing on it decides anything: every action still goes through the existing endpoints.
+Screenshots per role at desktop and phone width: `docs/screenshots/`.
+
+## Simple mode: the wizards
+
+One decision per screen, problems always on the first step, and every action through the
+existing endpoint (roles, CSRF, compare-and-set, notes, segregation of duties and audit
+unchanged; no new business rules). If someone else acted first (a 409), the wizard says so,
+shows the latest, and never retries with other values.
+
+- **Payment run** (payers; *Payments to schedule*): What's due (approved invoices, overdue
+  first, the total and the simulated account) → Check the warnings (unverified, pending or
+  recently changed bank details, an open supplier query, a cash shortfall; none can be
+  hidden) → Schedule (pick invoices, method, date starting at the due date) → Done (what was
+  scheduled and when the simulated bank runs it). A supplier without verified details starts
+  on Cheque, with the warning "Bank details not verified for <supplier>: paying by cheque" on
+  the warnings, schedule and Done steps; step 2 offers **Propose bank details** (payer or admin).
+- **Scheduled payments** (*Payments*): Reschedule, Cancel (note required) and Record a manual
+  payment, as the invoice allows; payment notices (send: approver or admin; discard with a
+  reason).
+- **Bank-detail change** (*Suppliers*): What changed (masked old and new, who proposed it,
+  where it came from) → Verify (approver or admin reveals with a reason, audited) → Approve or
+  reject with a note (the proposer can only withdraw) → Done. **Propose bank details** is its
+  own three-step wizard (payer or admin).
+- **Supplier email** (*Invoices → Supplier emails*): What they asked (one sentence, the
+  invoices, known sender or not) → The agent's reply (drafted from the records, editable) or
+  why a person decides → Send, close or pass to a person → Done. A bank-detail request is never
+  answered: it goes to the bank-detail check. Samples and **Paste an email** stay.
+- **Bank reconciliation** (*Reconciliation*; payers act, approvers look): one open statement
+  line at a time with the agent's suggestion and reason: Confirm, Not this one (note), or
+  Leave for later; then the remaining count.
+- **Review an invoice**: step 1 now has **History** (the audit trail); step 2 has **More
+  actions** (Edit fields, Link a purchase order, Process again, Cancel the invoice), each
+  only when the server allows it for this person, with its note rule.
+- **Reports** (approvers, administrators): the latest month-end report, a **Generate report**
+  button that writes this month's through the existing report service (`POST /api/reports`),
+  and today's daily summary (`GET /api/daily-summary`).
+
+Tests: `server/test/simpleWizards.test.js` (each wizard's calls: main path, a 409, the wrong
+role, audit entries) and `client/test/flows.test.js` (what each step shows).
+
+## Simple mode covers everything; Full view is for administrators
+
+Everything a reviewer, approver or payer can do lives in Simple mode
+([docs/simple-view-checklist.md](docs/simple-view-checklist.md) maps each Full-view action to
+its Simple screen), so only administrators see the **Simple / Full** switch. For everyone
+else Simple is forced: `?view=full` and a saved Full preference both bring them to the
+dashboard, and the "Something else? Open the full invoice screen" link becomes "Open the
+invoice page". This is a presentation choice: every endpoint keeps its own role check.
+
+- **Invoices** (reviewer, approver, payer): the person's queue, then **All invoices**,
+  searchable by number or supplier and filtered by status. Each opens an **invoice page**: the
+  state sentence, the problems, the documents, the history, a Review button when it is in the
+  person's queue, and **More actions**: whatever the server allows now (reverse approval,
+  reopen, cancel, mark the payment failed, start and close recovery, edit fields, link a PO,
+  process again), each with its note rule.
+- **Ask the agent**: a button in the top bar of every Simple screen opens the existing Ask panel (read-only,
+  scoped to the person by the server); an invoice page offers preset questions.
+- **Add an invoice**: a file, **pasted text**, a sample, or the mailbox.
+- **Bank statements** (*Reconciliation*): payers upload a file or paste the text, and process
+  again one that could not be reconciled; approvers look.
+- **Payments**: **Payment history** (payers and approvers) with each payment's detail; payers
+  draft notices to the supplier, approvers send or discard them. Reviewers get no payment
+  notices.
+- **Suppliers**: every role lists them (no bank details for reviewers); payers and
+  administrators propose details for any supplier, and the proposer can withdraw.
+- **Supplier emails**: **Process again** on an email that failed or waits for a person.
+- **Reports** (approver, admin): a month picker and the past reports.
+
+Left in Full view for administrators: Settings, Users, the mailbox connection, Agent runs, the
+raw audit log and the report CSV download.
+
+Tests: `server/test/simpleCoverage.test.js` (the endpoints behind each new page, per role,
+and the admin-only endpoints refusing everyone else) and `client/test/browse.test.js` (the
+filters, the actions offered, the notices, the forced Simple view).
+
 ## Demo script
 
 Sign in as an administrator and press **Load demo month** first. It wipes everything and

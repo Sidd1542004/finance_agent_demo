@@ -8,7 +8,7 @@ import { createInvoiceAgent } from '../agent/finance/invoiceAgent.js';
 import { createExtractor, createVisionReader, extractWithRules } from '../agent/finance/extract.js';
 import { createAbrLookup } from '../agent/finance/abr.js';
 import { receivedOnly, normaliseAbn } from '../agent/finance/rules.js';
-import { allowedActions, ActionError, AWAITING_DECISION } from '../agent/finance/lifecycle.js';
+import { allowedActions, ActionError, AWAITING_DECISION, readerState } from '../agent/finance/lifecycle.js';
 import { payablesSummary, todayIso } from '../agent/finance/due.js';
 import { sampleLedger } from '../integrations/sampleLedger.js';
 import { Invoice, AgentRun, Payment, PurchaseOrder, PaymentJob, SimBankTransaction, OutboxMessage } from '../models/index.js';
@@ -46,18 +46,20 @@ export function readerFallback(log = console) {
   };
 }
 
-const agent = createInvoiceAgent({
+const agentParts = {
   ledger: sampleLedger,
-  extract: extractor.extract,
-  fallback: extractor.mode === 'groq' ? readerFallback() : null,
   abr: abrLookup,
   policy: config.policy,
   save: (invoice) => invoice.save(),
   today: () => todayIso(),
-});
+};
+const defaultAgent = createInvoiceAgent({ ...agentParts, extract: extractor.extract, fallback: extractor.mode === 'groq' ? readerFallback() : null });
 
 // `reading`: a scan or photo the vision reader has already read (see uploads.js).
-export async function processInvoice(invoice, { reading = null } = {}) {
+// `reader`: { extract, fallback } for this run instead of the configured reader. Only
+// the demo loader passes one (services/demo.js: the AI reader, patient with rate limits).
+export async function processInvoice(invoice, { reading = null, reader = null } = {}) {
+  const agent = reader ? createInvoiceAgent({ ...agentParts, ...reader }) : defaultAgent;
   // The policy this run checks against, fixed for the whole run and kept on it
   // ("Checked at 99% match threshold (policy v3)"). A later save does not change it.
   const snapshot = policySnapshot();
@@ -109,7 +111,7 @@ export async function getInvoiceDetail(id, actor = null) {
     documentsFor(invoice), // the invoice's original, its purchase order and delivery slip
   ]);
   const partial = AWAITING_DECISION.includes(invoice.status) ? receivedOnly(invoice, config.policy.gstRatePct) : null;
-  const ctx = { payment: payment ? { ...payment, id: String(payment._id) } : null, receivedOnly: partial, policy: config.policy, actor };
+  const ctx = { payment: payment ? { ...payment, id: String(payment._id) } : null, receivedOnly: partial, policy: config.policy, actor, ...readerState(invoice, run) };
 
   // POs a reviewer can link: the supplier's when it is known, otherwise all.
   let linkablePos = [];

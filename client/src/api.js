@@ -29,7 +29,11 @@ async function request(path, options = {}) {
     /* not JSON: handled below */
   }
   if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(SIGNED_OUT));
-  if (!res.ok) throw new Error(data?.error || (res.status >= 500 ? UNREACHABLE : `The request failed (${res.status}).`));
+  if (!res.ok) {
+    const err = new Error(data?.error || (res.status >= 500 ? UNREACHABLE : `The request failed (${res.status}).`));
+    err.status = res.status; // e.g. 409: the record changed since it was shown
+    throw err;
+  }
   return data;
 }
 
@@ -76,6 +80,9 @@ export const api = {
   status: () => request('/status'),
   // Signed in, any role: invoices read by the rules reader because the AI reader failed.
   invoiceSummary: () => request('/invoices/summary'),
+  // Simple mode: the signed-in person's tasks, briefing and month; one invoice's state in plain words.
+  myTasks: () => request('/my-tasks'),
+  invoiceState: (id) => request(`/invoices/${id}/state`),
 
   // The assistant (any role): a question, or a choice from its options. Read-only.
   ask: (body) => request('/orchestrator/ask', json(body)),
@@ -100,6 +107,8 @@ export const api = {
   simBankAdmin: () => request('/admin/sim-bank'),
   // Automatic invoice ingestion (administrators). No tokens ever reach the dashboard.
   ingestion: () => request('/ingestion'),
+  // The mailboxes a reviewer may sync (provider, label, state, address).
+  mailboxes: () => request('/ingestion/mailboxes'),
   ingestionItems: (params) => request(`/ingestion/items${query(params)}`),
   connectMailbox: (provider) => request(`/ingestion/${provider}/connect`, json({})),
   disconnectMailbox: (provider) => request(`/ingestion/${provider}/disconnect`, json({})),
@@ -150,6 +159,13 @@ export const api = {
   decide: (id, body) => request(`/invoices/${id}/approval`, json(body)),
   // Any person's action on an invoice: approve, reject, link_po, schedule_payment, ...
   action: (id, action, body) => request(`/invoices/${id}/actions/${action}`, json(body)),
+  // Queries to the supplier about a variance. Any role views; reviewer, approver or admin drafts, edits, sends, discards, resolves.
+  disputes: (invoiceId) => request(`/invoices/${invoiceId}/disputes`),
+  draftDispute: (invoiceId) => request(`/invoices/${invoiceId}/disputes`, json({})),
+  editDispute: (id, body) => request(`/disputes/${id}`, json(body, 'PUT')),
+  sendDispute: (id) => request(`/disputes/${id}/send`, json({})),
+  discardDispute: (id, note) => request(`/disputes/${id}/discard`, json({ note })),
+  resolveDispute: (id, outcome, note) => request(`/disputes/${id}/resolve`, json({ outcome, note })),
   payables: () => request('/payables'),
   // `confirm` must be the typed word RESET; the server checks it too.
   reset: (confirm) => request('/reset', json({ confirm })),
@@ -182,4 +198,8 @@ export const api = {
   reports: (params) => request(`/reports${query(params)}`),
   report: (id) => request(`/reports/${id}`),
   writeReport: (month) => request('/reports', json({ month })),
+  // Approvers and administrators: the daily summary as it would be emailed (nothing is sent).
+  dailySummary: () => request('/daily-summary'),
+  // The audit trail of one record (an invoice, a payment, a supplier...), newest last.
+  audit: (params) => request(`/audit${query(params)}`),
 };

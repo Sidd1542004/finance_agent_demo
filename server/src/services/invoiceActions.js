@@ -8,7 +8,7 @@
 // through claimInvoice, which only succeeds if the invoice is still in the
 // status the decision was made from: two clicks cannot both succeed.
 
-import { assertAction, ActionError, failedChecks, STATUS_LABEL, PROCESSING } from '../agent/finance/lifecycle.js';
+import { assertAction, ActionError, failedChecks, STATUS_LABEL, PROCESSING, readerState } from '../agent/finance/lifecycle.js';
 import { receivedOnly, cents, isNum } from '../agent/finance/rules.js';
 import { fmtMoney } from '../agent/finance/validation.js';
 import { todayIso } from '../agent/finance/due.js';
@@ -80,7 +80,15 @@ export function createInvoiceActions({ store, policy, rerun, now = () => new Dat
     if (!invoice) throw new ActionError(404, 'That invoice no longer exists.');
     const payment = await store.getPayment(invoice.id);
     const partial = receivedOnly(invoice, policy.gstRatePct);
-    const { who, actorId, note } = assertAction(invoice, actionId, input, { payment, receivedOnly: partial, policy, actor });
+    // A Received invoice may be processed again only if the agent never started on it.
+    const hasRun = invoice.status === 'received' && store.hasAgentRun ? await store.hasAgentRun(invoice.id) : true;
+    const { who, actorId, note } = assertAction(invoice, actionId, input, {
+      payment,
+      receivedOnly: partial,
+      policy,
+      actor,
+      ...readerState(invoice, hasRun, now().getTime()),
+    });
     // Who decided, on every decision record: the name, and the account when signed in.
     const by = { decidedBy: who, ...(actorId ? { decidedById: actorId } : {}) };
     const idOf = actorId ? { actorId } : {};

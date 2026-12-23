@@ -28,7 +28,57 @@ function send(res, err) {
   return res.status(500).json({ error: 'Your question could not be answered just now.' });
 }
 
+// Agent runs (orchestrator/runs.js): started and continued by a signed-in person only.
+//   POST /api/orchestrator/runs                { goal }
+//   GET  /api/orchestrator/runs                the person's runs (an administrator: everyone's)
+//   GET  /api/orchestrator/runs/:id
+//   POST /api/orchestrator/runs/:id/continue   the starter; 409 while another request drives it
+//   POST /api/orchestrator/runs/:id/cancel
+const loadRuns = () => import('../orchestrator/runs.js');
+const RUN_FAILED = 'The agent run could not go on just now.';
+
+function sendRun(res, err) {
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  console.error(`Agent run request failed: ${redactSecrets(err?.message ?? String(err))}`);
+  return res.status(500).json({ error: RUN_FAILED });
+}
+
+function registerRunRoutes(api, { work }) {
+  const handle = (fn) => (req, res) =>
+    inRequestDeadline(req, async () => {
+      res.set('Cache-Control', 'no-store');
+      try {
+        res.json(await fn(await loadRuns(), actorOf(req), req));
+      } catch (err) {
+        sendRun(res, err);
+      }
+    });
+  api.post(
+    '/orchestrator/runs',
+    work,
+    handle((runs, actor, req) => runs.startRun(actor, String(req.body?.goal ?? ''))),
+  );
+  api.get(
+    '/orchestrator/runs',
+    handle((runs, actor, req) => runs.listRuns(actor, { limit: req.query.limit })),
+  );
+  api.get(
+    '/orchestrator/runs/:id',
+    handle((runs, actor, req) => runs.getRun(actor, req.params.id)),
+  );
+  api.post(
+    '/orchestrator/runs/:id/continue',
+    work,
+    handle((runs, actor, req) => runs.continueRun(actor, req.params.id)),
+  );
+  api.post(
+    '/orchestrator/runs/:id/cancel',
+    handle((runs, actor, req) => runs.cancelRun(actor, req.params.id)),
+  );
+}
+
 export function registerOrchestratorRoutes(api, { work }) {
+  registerRunRoutes(api, { work });
   api.post('/orchestrator/ask', work, (req, res) =>
     inRequestDeadline(req, async () => {
       res.set('Cache-Control', 'no-store');

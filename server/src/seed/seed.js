@@ -25,7 +25,10 @@ import {
   SimBankAccount,
   IngestionItem,
   OrchestratorThread,
+  OrchestratorRun,
+  SupplierDispute,
 } from '../models/index.js';
+import { clearCheckpoints } from '../orchestrator/checkpointStore.js';
 import { vendors, purchaseOrders, goodsReceipts, sampleBeneficiaries } from './data.js';
 
 // The sample suppliers' simulated bank details, as verified version 1.
@@ -63,6 +66,7 @@ export const DEMO_DATA_MODELS = [
   PaymentJob,
   VendorQuery,
   OutboxMessage,
+  SupplierDispute, // queries to suppliers go with their invoices
   BankStatement,
   Report,
   SupplierHint,
@@ -70,6 +74,7 @@ export const DEMO_DATA_MODELS = [
   SimBankAttempt,
   SimBankAccount,
   OrchestratorThread, // the assistant's conversation threads (intents and record ids only)
+  OrchestratorRun, // agent runs (their checkpoints are emptied too: resetEverything)
 ];
 
 const deleteAll = async (models) => Object.fromEntries(await Promise.all(models.map(async (m) => [m.modelName, (await m.deleteMany({})).deletedCount])));
@@ -101,6 +106,7 @@ export async function seedIfEmpty() {
  */
 export async function resetEverything() {
   const removed = await deleteAll(DEMO_DATA_MODELS);
+  await clearCheckpoints(); // the agent runs' graph checkpoints go with the runs
   return { ...removed, ...(await seedReferenceData()) };
 }
 

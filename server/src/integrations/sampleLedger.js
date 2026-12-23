@@ -18,6 +18,7 @@ import {
   SupplierHint,
   AuditEvent,
   BeneficiaryChange,
+  AgentRun,
 } from '../models/index.js';
 import { stampIso } from '../clock.js';
 import { normaliseAbn } from '../agent/finance/rules.js';
@@ -238,6 +239,11 @@ export const sampleLedger = {
   // ----- the lifecycle store (see services/invoiceActions.js) -----
   // Every status change compares the current status in the same database
   // operation, so two people (or two clicks) cannot both make the same change.
+
+  /** Has the agent ever started on this invoice? (Process again from Received: lifecycle.js readerState.) */
+  async hasAgentRun(id) {
+    return Boolean(await AgentRun.exists({ invoiceId: id }));
+  },
 
   async getInvoice(id) {
     const d = await Invoice.findById(id).lean();

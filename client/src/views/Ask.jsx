@@ -26,7 +26,8 @@ const writeThread = (id) => {
   }
 };
 
-export default function AskView({ onError, openInvoice }) {
+// `presets`: questions offered as buttons (Simple mode's invoice page). `compact`: no outer layout.
+export default function AskView({ onError, openInvoice, presets = [], compact = false, title = 'Ask' }) {
   const [question, setQuestion] = useState('');
   const [asked, setAsked] = useState('');
   const [response, setResponse] = useState(null);
@@ -64,23 +65,37 @@ export default function AskView({ onError, openInvoice }) {
     send({ question: q });
   };
 
-  return (
-    <div className="ask-layout">
-      <section className="panel ask-panel" aria-labelledby="ask-head">
-        <h2 id="ask-head">Ask</h2>
-        <p className="hint">Ask about invoices, payments, suppliers, bank lines or mailbox ingestion. Answers come from the records, and nothing is changed.</p>
-        <form className="ask-form" onSubmit={submit}>
-          <label className="field-label" htmlFor="ask-q">
-            Your question
-          </label>
-          <textarea id="ask-q" value={question} maxLength={500} rows={2} placeholder="Why is SCP-7731 not paid yet?" onChange={(e) => setQuestion(e.target.value)} />
-          <button className="btn btn-primary" type="submit" disabled={busy || !question.trim()}>
-            {busy ? 'Asking…' : 'Send'}
-          </button>
-        </form>
-        {asked && <p className="ask-question">{asked}</p>}
-        <AskAnswer response={response} disabled={busy} onChoose={(optionId) => send({ choice: optionId })} onOpenInvoice={openInvoice} />
-      </section>
-    </div>
+  const ask = (q) => {
+    if (busy) return;
+    setAsked(q);
+    send({ question: q });
+  };
+
+  const panel = (
+    <section className={compact ? 'cc-card cc-side ask-panel ask-compact' : 'panel ask-panel'} aria-labelledby="ask-head">
+      <h2 id="ask-head">{title}</h2>
+      <p className="hint">Ask about invoices, payments, suppliers, bank lines or mailbox ingestion. Answers come from the records, and nothing is changed.</p>
+      <form className="ask-form" onSubmit={submit}>
+        <label className="field-label" htmlFor="ask-q">
+          Your question
+        </label>
+        <textarea id="ask-q" value={question} maxLength={500} rows={2} placeholder="Why is SCP-7731 not paid yet?" onChange={(e) => setQuestion(e.target.value)} />
+        <button className="btn btn-primary" type="submit" disabled={busy || !question.trim()}>
+          {busy ? 'Asking…' : 'Send'}
+        </button>
+      </form>
+      {presets.length > 0 && (
+        <div className="ask-presets" aria-label="Suggested questions">
+          {presets.map((q) => (
+            <button key={q} type="button" className="cc-btn cc-btn-small" disabled={busy} onClick={() => ask(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+      {asked && <p className="ask-question">{asked}</p>}
+      <AskAnswer response={response} disabled={busy} onChoose={(optionId) => send({ choice: optionId })} onOpenInvoice={openInvoice} />
+    </section>
   );
+  return compact ? panel : <div className="ask-layout">{panel}</div>;
 }

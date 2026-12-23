@@ -1112,6 +1112,25 @@ show.
   long run; two concurrent continues → one executes (lease); an abandoned lease
   is taken over; restart after a simulated crash resumes from the checkpoint.
 - **Demo**: start a run, kill the server in the middle, restart, continue it.
+- **Status (2026-11-28): built (Stage A).** LangGraph.js 1.5.1 with `MongoDBSaver`
+  on the app's own connection (`orchestrator/checkpointer.js`); collections
+  `orchestrator_checkpoints` and `orchestrator_checkpoint_writes`; a run's
+  checkpoints are deleted when it ends, and a TTL index (30 days after the last
+  step) removes those of abandoned runs; Reset empties both. `OrchestratorRun`
+  (`models/index.js`, in `DEMO_DATA_MODELS`) holds goal, starter, status
+  (`running | waiting_for_person | completed | failed | cancelled`), proposals,
+  steps, tool calls, model usage, limits (10 proposals, 3 model calls, 30 tool
+  calls) and the lease. Every node is a breakpoint, so a request runs the graph
+  one node at a time for up to `ORCHESTRATOR_RUN_SECONDS` (20 s, at least one
+  node) and stops between nodes; `POST /api/orchestrator/runs/:id/continue`
+  goes on from the checkpoint. Runs are started only by a signed-in person
+  (never the scheduler: there is no cron route for runs); only the starter
+  continues; a lease (`ORCHESTRATOR_LEASE_SECONDS`, 90 s) lets one request drive
+  a run, and a dead request's lease expires. First goal, gathering only:
+  "Prepare my decisions" (`orchestrator/goalDecisions.js`). Differences from
+  the plan above: no `paused` status (a run that stops for time stays `running`
+  until continued), and no `GET|POST /api/cron/orchestrate` (runs are driven by
+  their starter's requests only).
 
 ### Phase 4: proposals, interrupts and approvals
 

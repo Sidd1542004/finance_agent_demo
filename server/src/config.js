@@ -74,6 +74,10 @@ export const config = {
     budgetSeconds: Math.min(Math.max(5, num(process.env.ORCHESTRATOR_BUDGET_SECONDS, 30)), 120),
     // The most one tool call (a database read) may take before the answer goes on without it.
     stepSeconds: Math.min(Math.max(1, num(process.env.ORCHESTRATOR_STEP_SECONDS, 5)), 60),
+    // Agent runs (orchestrator/runs.js): how long one request drives a run before it stops
+    // between two steps (at least one step), and how long its hold on the run lasts.
+    runSeconds: Math.min(Math.max(0, num(process.env.ORCHESTRATOR_RUN_SECONDS, 20)), 120),
+    leaseSeconds: Math.min(Math.max(5, num(process.env.ORCHESTRATOR_LEASE_SECONDS, 90)), 600),
     classifyReasoningEffort: ['low', 'medium', 'high'].includes(process.env.GROQ_CLASSIFY_REASONING_EFFORT) ? process.env.GROQ_CLASSIFY_REASONING_EFFORT : null,
   },
 
@@ -160,6 +164,9 @@ export const config = {
     mode: ['live', 'outbox'].includes(String(process.env.SUPPLIER_EMAIL_MODE || '').toLowerCase()) ? process.env.SUPPLIER_EMAIL_MODE.toLowerCase() : 'outbox',
     testRecipient: (process.env.TEST_EMAIL_RECIPIENT || '').trim(),
     from: process.env.SUPPLIER_EMAIL_FROM || process.env.ALERT_FROM || 'Finance Operations Agent <onboarding@resend.dev>',
+    // Where a supplier's reply to a query should go (Reply-To). Optional: otherwise the
+    // connected invoice mailbox's address, if there is one (services/supplierDisputes.js).
+    replyTo: (process.env.AP_REPLY_TO || '').trim(),
   },
 
   // Earlier typed-name role lists. Replaced by user accounts and roles; read
@@ -186,6 +193,9 @@ export const config = {
     emailMinConfidence: num(process.env.MIN_EMAIL_CONFIDENCE, 0.8), // below this, a person reviews a supplier email
     gstRatePct: 10, // Australian GST
     roundingTolerance: 0.05, // dollars allowed for rounding differences
+    // Goods invoiced against a PO with no delivery slip (goods receipt) go to Needs Review and cannot be
+    // approved (matching.js). An administrator can switch it off in Settings (services/policySettings.js).
+    requireDeliverySlip: true,
   },
 
   // Automatic invoice ingestion from a mailbox (see docs/ingestion.md). Off
