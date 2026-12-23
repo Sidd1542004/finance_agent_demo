@@ -1,7 +1,7 @@
 // Playwright Test settings for the rehearsal. The BASE check runs here, before
 // anything else; the server check (not Production) runs in lib/preflight.js.
 import { defineConfig } from '@playwright/test';
-import { loadEnvFile, baseProblem, refuse, extraHeaders } from './lib/env.js';
+import { loadEnvFile, baseProblem, refuse } from './lib/env.js';
 
 loadEnvFile();
 const problem = baseProblem(process.env.BASE);
@@ -23,7 +23,5 @@ export default defineConfig({
     actionTimeout: 30000,
     navigationTimeout: 90000,
     viewport: { width: 1280, height: 900 },
-    // The Vercel protection bypass on every request of every browser context (none when no token is set).
-    extraHTTPHeaders: extraHeaders(),
   },
 });

@@ -10,7 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { E2E_DIR, accounts, extraHeaders, httpCredentials, isLocal } from './lib/env.js';
+import { E2E_DIR, accounts, httpCredentials, isLocal } from './lib/env.js';
+import { bypassFor } from './lib/bypass.js';
 import { createRecord, writeReports } from './lib/record.js';
 
 const BASE = process.env.BASE;
@@ -190,10 +191,11 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
           const context = await browser.newContext({
             baseURL: BASE,
             viewport: DESKTOP,
-            extraHTTPHeaders: extraHeaders(),
-            httpCredentials: httpCredentials(),
+            // The site's own password (if any) goes only to this origin, like the Vercel bypass below.
+            httpCredentials: httpCredentials() && { ...httpCredentials(), origin: ORIGIN },
             recordVideo: { dir: testInfo.outputPath(`video-${role}`), size: DESKTOP },
           });
+          await bypassFor(context, ORIGIN);
           const res = await context.request.post('/api/auth/login', {
             data: { email: acc[role].email, password: acc[role].password },
             headers: { 'x-foa-request': '1', origin: ORIGIN },
