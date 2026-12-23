@@ -10,9 +10,10 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 
 export const REALM = 'Finance Operations Agent';
 
-// Paths with their own protection that a scheduler calls without a password:
-// the daily summary checks CRON_SECRET instead.
-export const OPEN_PATHS = [/^\/api\/cron\//];
+// Paths open without the password: the scheduler's routes (they check CRON_SECRET
+// instead), and the public privacy notice, which holds no data and must be
+// readable by anyone (for example Google, when it reviews the Gmail access).
+export const OPEN_PATHS = [/^\/api\/cron\//, /^\/privacy\.html$/];
 
 const digest = (s) => createHash('sha256').update(String(s), 'utf8').digest();
 

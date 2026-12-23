@@ -16,7 +16,7 @@
       "destination": "/api?__path=:path*"
     },
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|privacy\\.html$).*)",
       "destination": "/index.html"
     }
   ],

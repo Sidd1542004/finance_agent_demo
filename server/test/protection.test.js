@@ -42,6 +42,9 @@ test('the shared password: any user name, the right password, compared safely', 
   assert.equal(accessAllowed({ password: 'pw', path: '/assets/index.js', authorization: basic('someone else', 'pw') }), true);
   assert.equal(accessAllowed({ password: 'pw', path: '/api/invoices', authorization: basic('x', 'wrong') }), false);
   assert.equal(accessAllowed({ password: 'pw', path: '/api/cron/daily-summary', authorization: 'Bearer cron-secret' }), true, 'the cron route has its own secret');
+  assert.equal(accessAllowed({ password: 'pw', path: '/privacy.html', authorization: undefined }), true, 'the privacy notice is public');
+  assert.equal(accessAllowed({ password: 'pw', path: '/privacy.html/x', authorization: undefined }), false, 'only the notice itself');
+  assert.equal(accessAllowed({ password: 'pw', path: '/privacy', authorization: undefined }), false);
 });
 
 test('Express asks for the password on pages and the API', async () => {
@@ -73,6 +76,7 @@ test('the Vercel middleware protects the static dashboard too', async () => {
     assert.match(denied.headers.get('www-authenticate'), /^Basic /);
     assert.equal(vercelMiddleware(new Request('https://x.vercel.app/', { headers: { Authorization: basic('me', 'pw') } })), undefined);
     assert.equal(vercelMiddleware(new Request('https://x.vercel.app/api/cron/daily-summary')), undefined);
+    assert.equal(vercelMiddleware(new Request('https://x.vercel.app/privacy.html')), undefined, 'the privacy notice needs no password');
   } finally {
     if (before === undefined) delete process.env.ACCESS_PASSWORD;
     else process.env.ACCESS_PASSWORD = before;
