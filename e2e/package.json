@@ -6,7 +6,8 @@
   "scripts": {
     "rehearse": "playwright test",
     "rehearse:headed": "playwright test --headed",
-    "report": "playwright show-report results/html-report"
+    "report": "playwright show-report results/html-report",
+    "test": "node --test test/*.test.js"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0"
