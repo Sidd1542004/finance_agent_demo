@@ -343,3 +343,13 @@ const SCREEN_NAV = {
   reports: 'reports',
 };
 export const navKeyFor = (screen) => SCREEN_NAV[screen] || 'dashboard';
+
+/**
+ * May this person open a Simple-mode screen? The same roles as its nav item, so a typed
+ * address (?screen=reports for a payer) cannot reach a page the nav does not offer.
+ * This only decides what to show: the server checks every call itself.
+ */
+export function mayOpenScreen(user, screen) {
+  const item = NAV.find((n) => n.key === navKeyFor(screen));
+  return !item?.roles || hasRole(user, ...item.roles);
+}

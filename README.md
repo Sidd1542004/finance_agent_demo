@@ -274,7 +274,8 @@ invoice page". This is a presentation choice: every endpoint keeps its own role 
 - **Suppliers**: every role lists them (no bank details for reviewers); payers and
   administrators propose details for any supplier, and the proposer can withdraw.
 - **Supplier emails**: **Process again** on an email that failed or waits for a person.
-- **Reports** (approver, admin): a month picker and the past reports.
+- **Reports** (approver, admin): a month picker and the past reports. The server enforces
+  this too: reviewers and payers can't list, read or write month-end reports.
 
 Left in Full view for administrators: Settings, Users, the mailbox connection, Agent runs, the
 raw audit log and the report CSV download.
@@ -606,7 +607,8 @@ invoice from also paying it, administrators included. The earlier typed-name lis
 | `GET /api/health` | Open: `{ ok, database }` only, for uptime checks. |
 | `GET /api/status` | Signed in, any role: what the dashboard needs: the reader (mode, model, vision), the policy, `abr`, demo controls, the time zone. |
 | `GET /api/invoices/summary` | Signed in, any role: `readerFallback` (invoices read by the rules reader because the AI reader failed, still waiting for a person), or null without an AI reader. |
-| `GET /api/invoices`, `/api/queries`, `/api/statements`, `/api/reports` | One page at a time, newest first: `?before=<nextCursor>&limit=<n>` (default 50, at most 200). Answers `{ items, nextCursor }`; `nextCursor` is null on the last page. Invoices also take `?filter=waiting|pay` and return `counts` (tabs and KPIs) over every invoice. |
+| `GET /api/invoices`, `/api/queries`, `/api/statements`, `/api/reports` | One page at a time, newest first: `?before=<nextCursor>&limit=<n>` (default 50, at most 200). Answers `{ items, nextCursor }`; `nextCursor` is null on the last page. Invoices also take `?filter=waiting|pay` and return `counts` (tabs and KPIs) over every invoice. `/api/reports` is for approvers and administrators only. |
+| `POST /api/reports`, `GET /api/reports/:id` | Approvers and administrators only: write a month's report, read one. Reviewers and payers get 403, and so do the assistant's `list_reports` and `get_report` tools. `GET /api/reports/:id/csv` is for administrators only. |
 | `GET /api/audit?subjectId=<id>` | The append-only audit log for one invoice, payment, supplier email, report, or bank line (`<statement id>:<line number>`), oldest first. Without `subjectId`, the latest entries. |
 | `GET /api/cron/daily-summary` | The daily summary email; needs `Authorization: Bearer <CRON_SECRET>`. `?preview=1` returns it without sending. |
 | `GET` or `POST /api/cron/ingest` | Syncs each connected mailbox with polling on, when due; needs `Authorization: Bearer <CRON_SECRET>`. See [docs/ingestion.md](docs/ingestion.md). |

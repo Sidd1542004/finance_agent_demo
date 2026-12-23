@@ -71,7 +71,7 @@ const hostileQuery = String(
   ok(await reviewer.post('/api/queries', { from: 'mallory@evil.example', subject: 'Invoice question', body: `${BODY_MARKER} ${HOSTILE}` }), 201).query._id,
 );
 const statementId = String(ok(await payer.post('/api/statements', { sampleId: 'october' }), 201).statement._id);
-const reportId = String(ok(await reviewer.post('/api/reports', { month: '2026-10' }), 201).report._id);
+const reportId = String(ok(await approver.post('/api/reports', { month: '2026-10' }), 201).report._id);
 
 // Hostile text where outside text lives. The test database only.
 const hostileInvoice = waiting['price-variance'];
@@ -534,9 +534,17 @@ test('NEVER_EXPOSED at run time: every tool, every role, reaches none of them an
 });
 
 // Untouched by the tools: the reports are as written.
-test('reading a report gives its figures, not a new report', async () => {
+test('reading a report gives its figures, not a new report; reviewers and payers are refused', async () => {
   const count = await Report.countDocuments();
-  const r = await callTool(ctxFor(actorFor('reviewer')), 'get_report', { reportId });
+  for (const key of ['reviewer', 'payer']) {
+    for (const [name, args] of [
+      ['list_reports', {}],
+      ['get_report', { reportId }],
+    ]) {
+      await assert.rejects(() => callTool(ctxFor(actorFor(key)), name, args), { status: 403 }, `${key} ${name}`);
+    }
+  }
+  const r = await callTool(ctxFor(actorFor('approver')), 'get_report', { reportId });
   assert.equal(r.month, '2026-10');
   assert.equal(typeof r.figures.invoices.received, 'number');
   assert.equal(await Report.countDocuments(), count);
@@ -789,8 +797,8 @@ test('paging with the before cursor, as the routes page', async () => {
   const q1 = await callTool(ctx, 'list_queries', { limit: 1 });
   const q2 = await callTool(ctx, 'list_queries', { limit: 1, before: q1.nextCursor });
   assert.notEqual(q1.items[0].id, q2.items[0].id);
-  for (const name of ['list_invoices', 'list_queries', 'list_statements', 'list_reports'])
-    await assert.rejects(() => callTool(ctx, name, { before: 'yesterday' }), { status: 400 }, name);
+  for (const name of ['list_invoices', 'list_queries', 'list_statements']) await assert.rejects(() => callTool(ctx, name, { before: 'yesterday' }), { status: 400 }, name);
+  await assert.rejects(() => callTool(ctxFor(actorFor('approver')), 'list_reports', { before: 'yesterday' }), { status: 400 }, 'list_reports');
 });
 
 test('a configured mailbox: its state and counts, never its address, scopes, token or who connected it', async () => {

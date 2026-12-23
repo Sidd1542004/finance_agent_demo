@@ -282,3 +282,39 @@ test('every fixture question, as every role: at most 8 tool calls and 2 model ca
   }
   assert.deepEqual(await snapshot(), before, 'only the audit log and the threads changed');
 });
+
+test('a report question from a reviewer or a payer: "Month-end reports are for approvers and administrators.", no report figures, no tool or model call', async () => {
+  const { report } = ok(await approver.post('/api/reports', { month: '2026-10' }), 201);
+  // Figures a leak would carry: each supplier's outstanding value as the report writes it, and the commentary.
+  const leaks = [];
+  for (const s of report.figures?.outstandingBySupplier || [])
+    if (s.value) leaks.push(Number(s.value).toFixed(2), Number(s.value).toLocaleString('en-AU', { minimumFractionDigits: 2 }));
+  if (report.commentary) leaks.push(String(report.commentary).slice(0, 40));
+  assert.ok(leaks.length >= 1, 'the demo report has figures to look for');
+  const before = await AuditEvent.countDocuments({ action: 'tool_called' });
+  const sentBefore = sent.length;
+  const QUESTIONS = [
+    'What did the October month-end report say?',
+    'Show me the month-end report figures for 2026-10',
+    'Any monthly reports this year?',
+    'end of month report please',
+  ];
+  for (const [key, c] of Object.entries({ reviewer, payer })) {
+    for (const question of QUESTIONS) {
+      const r = ok(await ask(c, { question }));
+      assert.equal(r.status, 'not_permitted', `${key}: ${question}`);
+      assert.equal(r.message, 'Month-end reports are for approvers and administrators.', `${key}: ${question}`);
+      assert.deepEqual(r.trace.toolCalls, [], `${key}: no tool called`);
+      assert.deepEqual(r.trace.modelCalls, [], `${key}: no model called`);
+      const body = JSON.stringify(r);
+      for (const leak of leaks) assert.ok(!body.includes(leak), `${key} sees ${leak}`);
+      assert.doesNotMatch(body, /"figures"/, key);
+    }
+  }
+  assert.equal(sent.length, sentBefore, 'nothing was sent to the model');
+  // An approver is not refused (Ask has no report answer, so the usual menu).
+  const a = ok(await ask(approver, { question: QUESTIONS[0] }));
+  assert.notEqual(a.status, 'not_permitted');
+  const calls = await AuditEvent.find({ action: 'tool_called' }).sort({ _id: 1 }).skip(before).lean();
+  for (const e of calls) assert.doesNotMatch(e.detail, /"(list_reports|get_report)"/, 'no report tool called');
+});

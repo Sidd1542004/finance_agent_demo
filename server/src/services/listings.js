@@ -195,7 +195,7 @@ export async function listStatements(actor, paging = {}) {
 }
 
 export async function listReports(actor, paging = {}) {
-  anyRole(actor);
+  requireActor(actor, 'approver', 'admin'); // as GET /api/reports
   return pageOf(Report, {}, pageParams(paging), { select: 'month status createdAt figures.label' });
 }
 

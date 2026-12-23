@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { day, hasRole, zoned } from '../format.js';
 import { Wizard } from './wizard.js';
-import { dueList, paymentWarnings, chequeWarning, cashShortfall, defaultPayDate, money } from './flows.js';
+import { dueList, paymentWarnings, chequeWarning, cashShortfall, defaultPayDate, money, scheduleState } from './flows.js';
 
 // The payment run (payers): what's due, the warnings, schedule, done. Each
 // payment is scheduled through the existing invoice action (POST
@@ -40,7 +40,7 @@ export default function PaymentRunWizard({ route, go, user, onError, onExit }) {
       const inv = d.invoice;
       const supplier = suppliers.items.find((s) => s.abn && s.abn === (inv.supplier?.abn || inv.extracted?.abn)) || null;
       const open = (disputes[k].items || []).some((q) => ['draft', 'sending', 'sent'].includes(q.status));
-      const action = (d.actions || []).find((a) => a.id === 'schedule_payment');
+      const can = scheduleState((d.actions || []).find((a) => a.id === 'schedule_payment'));
       return {
         id: inv._id,
         invoiceNumber: inv.extracted?.invoiceNumber,
@@ -49,8 +49,8 @@ export default function PaymentRunWizard({ route, go, user, onError, onExit }) {
         currency: inv.extracted?.currency || 'AUD',
         dueDate: inv.due?.date || inv.extracted?.dueDate || null,
         status: inv.status,
-        allowed: Boolean(action?.enabled && action?.permitted),
-        reason: action && !action.enabled ? action.reason : null,
+        allowed: can.allowed,
+        reason: can.reason,
         warnings: paymentWarnings({ supplier, openQuery: open, now }),
         verifiedMethods: supplier?.beneficiary?.methods || [],
         abn: supplier?.abn || null,

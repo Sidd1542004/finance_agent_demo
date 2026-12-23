@@ -51,7 +51,7 @@ ok(
 );
 for (const sampleId of ['status-approved', 'bank-change']) ok(await reviewer.post('/api/queries', { sampleId }), 201);
 ok(await payer.post('/api/statements', { sampleId: 'october' }), 201);
-ok(await reviewer.post('/api/reports', { month: '2026-10' }), 201);
+ok(await approver.post('/api/reports', { month: '2026-10' }), 201);
 
 const raw = async (key, url) => {
   const res = await fetch(`${t.base}${url}`, { headers: { cookie: signedIn[key].cookie } });
@@ -74,7 +74,6 @@ const CASES = [
   ['/api/queries', (a) => listings.listQueries(a, {})],
   ['/api/queries?limit=1', (a) => listings.listQueries(a, { limit: '1' })],
   ['/api/statements', (a) => listings.listStatements(a, {})],
-  ['/api/reports', (a) => listings.listReports(a, {})],
   ['/api/reference', (a) => listings.getReference(a)],
   ['/api/audit', (a) => listings.listAuditEntries(a, {})],
   ['/api/audit?limit=7', (a) => listings.listAuditEntries(a, { limit: '7' })],
@@ -89,6 +88,24 @@ test('every listing route answers exactly what its service returns, for every ro
       assert.equal(route.status, 200, `${key} ${url}: ${route.body}`);
       assert.equal(route.body, JSON.stringify(await fromService(actorFor(key))), `${key} ${url}`);
     }
+  }
+});
+
+test('month-end reports: the route answers what the service returns for approvers and administrators; reviewers and payers get 403 from both', async () => {
+  for (const key of ['approver', 'admin', 'approverPayer']) {
+    const route = await raw(key, '/api/reports');
+    assert.equal(route.status, 200, `${key}: ${route.body}`);
+    assert.equal(route.body, JSON.stringify(await listings.listReports(actorFor(key), {})), key);
+  }
+  for (const key of ['reviewer', 'payer']) {
+    const route = await raw(key, '/api/reports');
+    assert.equal(route.status, 403, key);
+    const err = await listings.listReports(actorFor(key), {}).then(
+      () => assert.fail(`${key}: the service did not refuse`),
+      (e) => e,
+    );
+    assert.equal(err.status, 403, key);
+    assert.equal(route.body, JSON.stringify({ error: err.message }), key);
   }
 });
 

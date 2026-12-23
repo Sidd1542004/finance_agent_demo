@@ -197,6 +197,7 @@ export function registerFinanceRoutes(api, { upload, work }) {
 
   api.get(
     '/reports',
+    requireRole('approver', 'admin'),
     wrap(async (req, res) => {
       res.json(await listReports(actorOf(req), req.query));
     }),
@@ -204,6 +205,7 @@ export function registerFinanceRoutes(api, { upload, work }) {
 
   api.get(
     '/reports/:id',
+    requireRole('approver', 'admin'),
     wrap(async (req, res) => {
       res.json(await getReportDetail(requireId(req, 'report')));
     }),
@@ -223,7 +225,7 @@ export function registerFinanceRoutes(api, { upload, work }) {
 
   api.post(
     '/reports',
-    requireRole('reviewer', 'approver', 'payer', 'admin'),
+    requireRole('approver', 'admin'),
     work,
     wrap(async (req, res) => {
       const month = req.body?.month || monthOf(new Date());
