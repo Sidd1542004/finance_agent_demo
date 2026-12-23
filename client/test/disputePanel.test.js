@@ -76,7 +76,7 @@ test('an AI-drafted draft: the facts table, the editable subject and email, Send
   assert.match(html, /Query to supplier: draft <span class="dispute-label dispute-ai">AI-drafted<\/span>/);
   assert.match(
     html,
-    /<td>PAL-STD-1200 Standard timber pallet 1200 x 1000: quantity<\/td><td>12<\/td><td>10<\/td><td>12<\/td><td>AUD 38.50<\/td><td>—<\/td><td>AUD 77.00 ex GST<\/td>/,
+    /<td>PAL-STD-1200 Standard timber pallet 1200 x 1000: quantity<\/td><td class="num">12<\/td><td class="num">10<\/td><td class="num data-problem">12<\/td><td class="num">AUD 38.50<\/td><td class="num">—<\/td><td class="num">AUD 77.00 ex GST<\/td>/,
   );
   assert.match(html, /Credit: AUD 77\.00 plus GST of AUD 7\.70 = AUD 84\.70\./);
   assert.match(html, /To ar@southerncrosspallets\.example\. Nothing is sent until you press Send\./);

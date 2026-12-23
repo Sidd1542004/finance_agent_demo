@@ -65,6 +65,8 @@ export function factRows(facts) {
   });
 }
 
+const overBilled = (v) => v?.type === 'quantity' && Number(v.invoiced) > Number(v.received ?? v.ordered);
+
 function FactsTable({ facts }) {
   const head = ['Variance', 'Ordered', 'Received', 'Invoiced', 'PO', 'Invoice', 'In question'];
   return h(
@@ -72,14 +74,14 @@ function FactsTable({ facts }) {
     { className: 'dispute-facts' },
     h(
       'table',
-      { className: 'table' },
+      { className: 'data-table' },
       h(
         'thead',
         null,
         h(
           'tr',
           null,
-          head.map((x) => h('th', { key: x }, x)),
+          head.map((x, j) => h('th', { key: x, className: j ? 'num' : undefined }, x)),
         ),
       ),
       h(
@@ -89,7 +91,8 @@ function FactsTable({ facts }) {
           h(
             'tr',
             { key: i },
-            row.map((c, j) => h('td', { key: j }, String(c))),
+            // The Invoiced cell of a quantity line billed for more than was received is the problem.
+            row.map((c, j) => h('td', { key: j, className: j === 0 ? undefined : j === 3 && overBilled(facts.variances[i]) ? 'num data-problem' : 'num' }, String(c))),
           ),
         ),
       ),

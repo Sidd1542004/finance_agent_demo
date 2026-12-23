@@ -47,13 +47,13 @@ export function InvoiceFindings({ detail, state, history = [], unreadHint = '' }
       {detail.documents && <Documents invoiceId={inv._id} documents={detail.documents} />}
       {rows.length > 0 && (
         <div className="review-table">
-          <table className="table">
+          <table className="data-table">
             <thead>
               <tr>
                 <th>Item</th>
-                <th>Ordered</th>
-                <th>Delivered</th>
-                <th>Billed</th>
+                <th className="num">Ordered</th>
+                <th className="num">Delivered</th>
+                <th className="num">Billed</th>
               </tr>
             </thead>
             <tbody>
@@ -63,9 +63,9 @@ export function InvoiceFindings({ detail, state, history = [], unreadHint = '' }
                     {r.item}
                     {r.priceDiffers ? ` (billed ${money(r.billedPrice)} each, PO ${money(r.poPrice)})` : ''}
                   </td>
-                  <td>{r.ordered}</td>
-                  <td>{r.delivered}</td>
-                  <td>{r.billed}</td>
+                  <td className="num">{r.ordered}</td>
+                  <td className="num">{r.delivered}</td>
+                  <td className={r.differs ? 'num data-problem' : 'num'}>{r.billed}</td>
                 </tr>
               ))}
             </tbody>
