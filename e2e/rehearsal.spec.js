@@ -419,14 +419,18 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       { slowOk: true },
     );
     // Opens an invoice's page from Simple Invoices (search by number).
-    const openInvoicePage = async (page, number) => {
+    // Opens an invoice's page as a person would: search for its number (and, if given, choose a
+    // status filter). Returns the list row's text, read before Open replaces the list with the page.
+    const openInvoicePage = async (page, number, statusFilter) => {
       await screen(page, 'screen=invoices', 'Invoices');
+      if (statusFilter) await page.getByLabel('Status').selectOption({ label: statusFilter });
       await page.getByLabel('Search by number or supplier').fill(number);
       const row = page.locator('.browse-list li', { hasText: number });
       await expect(row).toHaveCount(1, { timeout: 30000 });
+      const rowText = await row.innerText();
       await row.getByRole('button', { name: 'Open' }).click();
       await expect(page.locator('.invoice-page')).toBeVisible({ timeout: 30000 });
-      return row;
+      return rowText;
     };
     await step('reviewer', 'HOS-10517 is On Hold by the agent, for the price', async () => {
       const id = (await statusCounts()).items.find((i) => i.extracted?.invoiceNumber === 'HOS-10517')?._id;
@@ -441,8 +445,11 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       expect.soft(hold && !hold.actorId, `held by the agent, not a person (${hold?.actor})`).toBeTruthy();
       const state = await (await rita.context().request.get(`/api/invoices/${id}/state`)).json();
       expect.soft([hold?.reason, hold?.detail, state.sentence].filter(Boolean).join(' '), 'the reason mentions the price').toMatch(/price/i);
-      const row = await openInvoicePage(rita, 'HOS-10517');
-      await expect.soft(row).toContainText('On Hold');
+      // "Waiting for a decision" is the filter that includes On Hold.
+      const rowText = await openInvoicePage(rita, 'HOS-10517', 'Waiting for a decision');
+      expect.soft(rowText, 'the list row says On Hold').toContain('On Hold');
+      await expect.soft(rita.locator('.invoice-page'), 'the invoice page says On Hold').toContainText('It is in On Hold');
+      await expect.soft(rita.locator('.invoice-page .review-problems'), 'the problem names the price').toContainText(/price/i);
     });
     await step('reviewer', `put BG-2026-0951 on hold: "${HOLD_NOTE}"`, async () => {
       await openFromDashboard(rita, 'BG-2026-0951');
