@@ -26,6 +26,11 @@ const MAILBOX = 'http://127.0.0.1:4010'; // scripts/simulated-mailbox-server.mjs
 const BLUEGUM = '36600733916';
 const DATE = new Date().toISOString().slice(0, 10);
 const RESULTS = path.join(E2E_DIR, 'results');
+// Invoices by status after Load demo month. With the AI reader on, the two clean Bluegum
+// invoices are read confidently (Under Review) and the agent puts HOS-10517 On Hold itself
+// for the price above the order; the rules reader (AI off) leaves all seven in Needs Review.
+const DEMO_STATUSES = AI === 'on' ? { needs_review: 4, under_review: 2, on_hold: 1, payment_pending: 2, rejected: 1 } : { needs_review: 7, payment_pending: 2, rejected: 1 };
+const HOLD_NOTE = "Waiting for the supplier's PO number";
 
 test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
   const startedAt = Date.now();
@@ -234,6 +239,15 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       { hard: true, slowOk: true },
     );
     for (const role of ['reviewer', 'approver', 'payer']) await home(people[role].page);
+    const statusCounts = async () => {
+      const items = (await (await ada.context().request.get('/api/invoices?filter=all&limit=200')).json()).items || [];
+      const by = {};
+      for (const i of items) by[i.status] = (by[i.status] || 0) + 1;
+      return { items, by };
+    };
+    await step('admin', `Load demo month: invoices by status (AI reader ${AI})`, async () => {
+      expect.soft((await statusCounts()).by, 'invoices by status after Load demo month').toEqual(DEMO_STATUSES);
+    });
 
     // What the agent found, as the dashboard says it (the reviewer's queue has all seven).
     const chipOf = async (page, number) => {
@@ -404,10 +418,39 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       },
       { slowOk: true },
     );
-    await step('reviewer', 'put HOS-10517 on hold with a note', async () => {
-      await openFromDashboard(rita, 'HOS-10517');
-      await decide(rita, /Put on hold/, 'On hold: asking the supplier to confirm the chair price.');
+    // Opens an invoice's page from Simple Invoices (search by number).
+    const openInvoicePage = async (page, number) => {
+      await screen(page, 'screen=invoices', 'Invoices');
+      await page.getByLabel('Search by number or supplier').fill(number);
+      const row = page.locator('.browse-list li', { hasText: number });
+      await expect(row).toHaveCount(1, { timeout: 30000 });
+      await row.getByRole('button', { name: 'Open' }).click();
+      await expect(page.locator('.invoice-page')).toBeVisible({ timeout: 30000 });
+      return row;
+    };
+    await step('reviewer', 'HOS-10517 is On Hold by the agent, for the price', async () => {
+      const id = (await statusCounts()).items.find((i) => i.extracted?.invoiceNumber === 'HOS-10517')?._id;
+      expect(id, 'HOS-10517 is in the demo month').toBeTruthy();
+      const invoice = await readInvoice(rita, id);
+      // The rules reader (AI off) is less sure how it read the invoice, so the agent leaves it for a person.
+      if (AI !== 'on' && invoice.status === 'needs_review') return { skip: 'AI reader off: the agent leaves HOS-10517 in Needs Review instead of holding it.' };
+      expect.soft(invoice.status, 'HOS-10517 status').toBe('on_hold');
+      const trail = (await (await rita.context().request.get(`/api/audit?subjectId=${id}&limit=100`)).json()).items || [];
+      const hold = trail.find((e) => e.to === 'on_hold');
+      expect.soft(hold, 'an audit entry moves it to On Hold').toBeTruthy();
+      expect.soft(hold && !hold.actorId, `held by the agent, not a person (${hold?.actor})`).toBeTruthy();
+      const state = await (await rita.context().request.get(`/api/invoices/${id}/state`)).json();
+      expect.soft([hold?.reason, hold?.detail, state.sentence].filter(Boolean).join(' '), 'the reason mentions the price').toMatch(/price/i);
+      const row = await openInvoicePage(rita, 'HOS-10517');
+      await expect.soft(row).toContainText('On Hold');
+    });
+    await step('reviewer', `put BG-2026-0951 on hold: "${HOLD_NOTE}"`, async () => {
+      await openFromDashboard(rita, 'BG-2026-0951');
+      await decide(rita, /Put on hold/, HOLD_NOTE);
       await expect(rita.locator('.review-done')).toContainText(/hold/i);
+      await openInvoicePage(rita, 'BG-2026-0951');
+      await rita.getByRole('button', { name: /^History \(\d+\)$/ }).click();
+      await expect(rita.getByRole('list', { name: 'History' })).toContainText(`Note: ${HOLD_NOTE}`);
     });
     await step('reviewer', 'Supplier emails: the bank-detail email is for a person (no automatic reply)', async () => {
       await screen(rita, 'screen=emails', 'Supplier emails');
@@ -778,10 +821,8 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
         await Promise.all(Object.values(people).map(({ page }) => home(page)));
         refreshMs = Date.now() - t1;
         for (const p of [rita, priya]) await expect.soft(p.locator('.cc-table tbody tr'), `${roleOf(p)}: invoices to decide`).toHaveCount(7);
-        const items = (await (await ada.context().request.get('/api/invoices?filter=all&limit=200')).json()).items || [];
-        const by = {};
-        for (const i of items) by[i.status] = (by[i.status] || 0) + 1;
-        expect.soft(by, 'invoices by status after the reload').toEqual({ needs_review: 7, payment_pending: 2, rejected: 1 });
+        const { items, by } = await statusCounts();
+        expect.soft(by, 'invoices by status after the reload').toEqual(DEMO_STATUSES);
         const numbers = items.map((i) => i.extracted?.invoiceNumber);
         for (const n of ['CPS-0412', 'HOS-10999']) expect.soft(numbers, `${n} (added in this run) is gone`).not.toContain(n);
         return { note: `Load demo month took ${(reloadMs / 1000).toFixed(1)} s; refreshing all four took ${(refreshMs / 1000).toFixed(1)} s.` };

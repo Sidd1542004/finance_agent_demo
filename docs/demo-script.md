@@ -19,9 +19,10 @@ errors. The screenshots of every step are in [screenshots/](screenshots/README.m
    as Rita, Priya and Sam, one per window. Each lands on **Simple** mode, "What needs you today".
 5. Check: Rita sees **7 invoices to decide**, Priya **7**, Sam **All clear**.
 
-If the AI reader is on (a Groq key is set), two things look different from the screenshots: the
-supplier email is drafted by the AI (the label says so) instead of the template, and BG-2026-0914
-may show no problems at all. The steps are the same.
+If the AI reader is on (a Groq key is set), a few things look different from the screenshots: the
+supplier email is drafted by the AI (the label says so) instead of the template, BG-2026-0914 and
+BG-2026-0977 are Under Review with no problems, and the agent has already put HOS-10517 On Hold
+itself for the price above the order. The steps are the same.
 
 ## The run-through
 
@@ -75,15 +76,19 @@ Point at, top to bottom:
    the simulated outbox, not to a real supplier."
 5. Click **Back to my tasks**.
 
-### 7:00 to 8:30: put HOS-10517 on hold (Rita)
+### 7:00 to 8:30: the agent's hold, then Rita puts BG-2026-0951 on hold
 
-1. On the dashboard, click **Review** on the HOS-10517 row (or **Review all in order**, then **Skip:
-   next invoice** four times).
-   "The price is above the purchase order: the problem says so and the table shows both prices."
-2. **Decide → Put on hold → Add a note.** Type, for example, "Asking the supplier to confirm the
-   chair price."
-3. **Confirm: Put on hold.** "Done, the next count, and Next invoice. The note and her name are in
-   the invoice's history."
+1. **Invoices**, search **HOS-10517**, **Open**. "The price is above the purchase order. With the
+   AI reader on, the agent put it On Hold itself: its history says the agent did it, and the
+   problem names the price. Nobody paid it, and nobody had to notice." (With the AI reader off it
+   is still in Needs Review: say the agent leaves it for a person when it is less sure how it read
+   the invoice.)
+2. Back on the dashboard, click **Review** on the BG-2026-0951 row. "There's no purchase order, so
+   it can't be matched yet."
+3. **Decide → Put on hold → Add a note.** Type "Waiting for the supplier's PO number".
+4. **Confirm: Put on hold.** "Done, the next count, and Next invoice."
+5. Open BG-2026-0951 from **Invoices** and click **History**: "The note and her name are in the
+   invoice's history."
 
 **Say, if asked why the approver doesn't do this:** holding is a reviewer action in this
 system's roles. The approver decides; the reviewer parks invoices that need more information.
