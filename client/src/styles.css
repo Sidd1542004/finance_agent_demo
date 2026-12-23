@@ -2768,6 +2768,44 @@ button.ask-ref {
   background: var(--amber-wash);
   font-weight: 600;
 }
+
+/* The quantities and dispute facts tables, styled like the dashboard's decisions table. Wide ones scroll inside their own box. */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.data-table th {
+  text-align: left;
+  color: var(--cc-muted, var(--muted));
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 10px 8px;
+  background: none;
+  border: 0;
+  white-space: nowrap;
+}
+.data-table td {
+  padding: 10px 8px;
+  border-top: 1px solid var(--cc-line, var(--line));
+  color: var(--cc-ink-2, var(--ink));
+  vertical-align: top;
+}
+.data-table tr:last-child td {
+  border-bottom: 1px solid var(--cc-line, var(--line));
+}
+.data-table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.data-table td.data-problem {
+  background: var(--cc-bad-bg, #fdecec);
+  color: var(--cc-bad-ink, #9b1c1c);
+  font-weight: 700;
+}
 .review-toggle,
 .review-full {
   background: none;
