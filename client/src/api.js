@@ -108,6 +108,11 @@ export const api = {
 
   // Administration
   users: () => request('/admin/users'),
+  // "Request access" from the sign-in page (signed out), and the administrators' decisions.
+  requestAccess: (body) => request('/auth/access-requests', json(body)),
+  accessRequests: () => request('/admin/access-requests'),
+  approveAccessRequest: (id, body) => request(`/admin/access-requests/${id}/approve`, json(body)),
+  declineAccessRequest: (id, reason) => request(`/admin/access-requests/${id}/decline`, json({ reason })),
   createUser: (body) => request('/admin/users', json(body)),
   updateUser: (id, body) => request(`/admin/users/${id}`, json(body, 'PATCH')),
   resetPassword: (id, password) => request(`/admin/users/${id}/password`, json({ password })),

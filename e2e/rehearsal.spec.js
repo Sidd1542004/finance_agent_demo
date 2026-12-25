@@ -185,6 +185,20 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     const [scroll, width] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
     expect.soft(scroll, `${where ? `${where}: ` : ''}page is ${scroll}px wide in a ${width}px window (sideways scroll)`).toBeLessThanOrEqual(width);
   };
+  // The administrator's controls (Load demo month, Reset, the Simple / Full switch) are in the profile menu.
+  const openProfile = async (page) => {
+    if (await page.locator('.profile-panel:visible').count()) return;
+    await page.locator('.profile-btn').click();
+    await page.locator('.profile-panel').waitFor({ state: 'visible' });
+  };
+  // Load demo month from the profile menu; done when the shell is no longer busy with it.
+  const loadDemoMonth = async (page) => {
+    await openProfile(page);
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Load demo month' }).click();
+    await page.locator('.shell[data-busy=demo]').waitFor({ timeout: 15000 });
+    await expect(page.locator('.shell[data-busy=demo]')).toHaveCount(0, { timeout: 10 * 60000 });
+  };
   // Ask the agent (the drawer on every Simple screen); the answer's text.
   const askAgent = async (page, question) => {
     await page.locator('.ask-fab').click();
@@ -256,9 +270,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       'admin',
       'Load demo month',
       async () => {
-        ada.once('dialog', (d) => d.accept());
-        await ada.getByRole('button', { name: 'Load demo month' }).click();
-        await expect(ada.getByRole('button', { name: 'Load demo month' })).toBeEnabled({ timeout: 10 * 60000 });
+        await loadDemoMonth(ada);
         await home(ada);
         await expect(ada.locator('.cc-table tbody tr')).toHaveCount(ROWS, { timeout: 30000 });
       },
@@ -352,8 +364,10 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await expect(rita.locator('.invoice-page')).toContainText(/GST/, { timeout: 30000 });
     });
 
-    await step('admin', 'Simple / Full switch is shown', async () => {
-      await expect(ada.locator('.view-switch')).toHaveCount(1);
+    await step('admin', 'Simple / Full switch is shown (in the profile menu)', async () => {
+      await openProfile(ada);
+      await expect(ada.locator('.profile-panel .view-switch')).toBeVisible();
+      await ada.keyboard.press('Escape');
     });
     await step('admin', 'Full view Settings: delivery slip rule is on', async () => {
       await fullView(ada, 'Settings');
@@ -381,9 +395,10 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await home(rita);
       await expect(rita.locator('.view-switch')).toHaveCount(0);
     });
-    await step('reviewer', 'nav has no Payments, Reconciliation or Reports', async () => {
-      const nav = await rita.locator('.cc-nav-item').allTextContents();
-      for (const item of ['Payments', 'Reconciliation', 'Reports']) expect.soft(nav, `nav: ${nav.join(' | ')}`).not.toContain(item);
+    await step('reviewer', 'sidebar has no Payments, Bank reconciliation, Month-end report or Settings', async () => {
+      const nav = (await rita.locator('.cc-nav-label').allTextContents()).map((t) => t.trim());
+      for (const item of ['Payments', 'Bank reconciliation', 'Month-end report', 'Settings']) expect.soft(nav, `nav: ${nav.join(' | ')}`).not.toContain(item);
+      expect.soft(nav, `nav: ${nav.join(' | ')}`).toContain('Supplier emails');
     });
     await step('reviewer', `${ROWS} invoices to decide`, async () => {
       await expect.soft(rita.locator('.cc-table tbody tr')).toHaveCount(ROWS);
@@ -673,13 +688,19 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     await step('reviewer', 'Ask about the month-end report: refused, no figures', askRefusal, { slowOk: true });
 
     // ===== approver =====
-    await step('approver', 'header is one row at 1280 px', async () => {
+    // The sidebar replaced the one-row header; Home must fit a 1280x800 laptop with the decisions in view.
+    await step('approver', 'Home fits 1280 x 800: the decisions list is visible without scrolling', async () => {
+      await priya.setViewportSize({ width: 1280, height: 800 });
       await home(priya);
-      const height = await priya
-        .locator('header')
-        .first()
-        .evaluate((e) => e.getBoundingClientRect().height);
-      expect.soft(height, `header is ${height}px tall`).toBeLessThanOrEqual(80);
+      const box = await priya.locator('.cc-decisions').evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        const row = e.querySelector('tbody tr, .cc-empty');
+        return { top: r.top, row: row ? row.getBoundingClientRect().top : null, scrollY: window.scrollY };
+      });
+      expect.soft(box.scrollY, 'Home opened at the top').toBe(0);
+      expect.soft(box.top, `the decisions list starts at ${Math.round(box.top)}px`).toBeLessThan(560);
+      expect.soft(box.row, `its first row starts at ${Math.round(box.row)}px`).toBeLessThan(720);
+      await priya.setViewportSize(DESKTOP);
     });
     await step('approver', 'the main task is "Ready to approve"', async () => {
       await expect(priya.locator('#cc-decisions-title')).toHaveText(/^Ready to approve( \(\d+\))?$/);
@@ -720,13 +741,17 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
         : 'dashboard: BG-2026-0914 is under "Payments the agent couldn’t schedule" (no verified bank details)',
       async () => {
         await home(ada);
+        // An alert line above the list, only when there is something the agent could not schedule.
         const card = ada.locator('.cc-unscheduled');
-        await expect(card).toBeVisible();
         if (BG0914_ABOVE) {
-          await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toHaveCount(0);
+          await expect(ada.locator('.cc-unscheduled li', { hasText: 'BG-2026-0914' })).toHaveCount(0);
           await openInvoicePage(ada, 'BG-2026-0914');
           await expect(ada.locator('.invoice-page')).toContainText('Above the automatic payment limit');
-        } else await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toContainText(/bank details/i);
+        } else {
+          await expect(card).toBeVisible();
+          await card.locator('summary').click();
+          await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toContainText(/bank details/i);
+        }
       },
       { skip: AUTO ? null : 'Automations off: the agent schedules nothing.' },
     );
@@ -1063,9 +1088,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       async () => {
         await home(ada);
         const t0 = Date.now();
-        ada.once('dialog', (d) => d.accept());
-        await ada.getByRole('button', { name: 'Load demo month' }).click();
-        await expect(ada.getByRole('button', { name: 'Load demo month' })).toBeEnabled({ timeout: 10 * 60000 });
+        await loadDemoMonth(ada);
         reloadMs = Date.now() - t0;
         const t1 = Date.now();
         await Promise.all(Object.values(people).map(({ page }) => home(page)));
@@ -1102,20 +1125,19 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     );
 
     // ===== phone (390 px): the approver =====
-    await step('approver', 'phone: dashboard, no sideways page scroll; the nav row scrolls sideways', async () => {
+    await step('approver', 'phone: Home, no sideways page scroll; the menu button opens the sidebar and Escape closes it', async () => {
       await priya.setViewportSize(PHONE);
       await home(priya);
       await noSideScroll(priya);
-      const nav = await priya.locator('.cc-nav').evaluate((e) => {
-        const before = e.scrollLeft;
-        e.scrollLeft = 400;
-        const r = { overflowX: getComputedStyle(e).overflowX, scrollWidth: e.scrollWidth, clientWidth: e.clientWidth, moved: e.scrollLeft > before };
-        e.scrollLeft = 0;
-        return r;
-      });
-      expect.soft(['auto', 'scroll'], `the nav row's overflow-x is ${nav.overflowX}`).toContain(nav.overflowX);
-      expect.soft(nav.scrollWidth, `nav row ${nav.scrollWidth}px in ${nav.clientWidth}px`).toBeGreaterThan(nav.clientWidth);
-      expect.soft(nav.moved, 'the nav row scrolled sideways').toBeTruthy();
+      await expect(priya.locator('.shell-side')).toBeHidden();
+      const menu = priya.getByRole('button', { name: 'Open the menu' });
+      await menu.click();
+      await expect(priya.locator('.shell-side')).toBeVisible();
+      await expect(priya.locator('.cc-nav-item', { hasText: 'Month-end report' })).toBeVisible();
+      await priya.keyboard.press('Escape');
+      await expect(priya.locator('.shell-side')).toBeHidden();
+      await expect(menu).toBeFocused();
+      await noSideScroll(priya);
     });
     await step('approver', 'phone: approve BG-2026-0977 end to end, no sideways page scroll', async () => {
       const row = priya.locator('[data-invoice="BG-2026-0977"]');

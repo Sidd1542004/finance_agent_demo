@@ -95,6 +95,8 @@ const LIGHT = [
 const RAIL = parseColour('var(--wizard-rail)');
 const CONTEXTS = [
   [/topbar|mainnav|cc-nav|whoami|reader|brand|btn-on-navy|\.rail|station|marker|cc-figure-navy|login-hero/, [['navy', NAVY]]],
+  // The navy surfaces of the app shell: the sidebar, Home's hero and the sign-in page's brand panel.
+  [/shell-side|shell-collapse|cc-hello|cc-btn-hero|cc-also|cc-task|signin-(?:logo|kicker|headline|features|icon|foot)/, [['navy', NAVY]]],
   [
     /banner-close/,
     [

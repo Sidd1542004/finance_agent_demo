@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import ReactDOMServer from 'react-dom/server';
-import { Dashboard, SimpleNav, navItems, keyFigures, problemBars, roleLabel, initials, money } from '../src/simple/dashboard.js';
+import { Dashboard, ProblemsPage, SimpleNav, navItems, navBadges, keyFigures, problemBars, roleLabel, initials, money } from '../src/simple/dashboard.js';
 
 const render = (el, props) => ReactDOMServer.renderToStaticMarkup(React.createElement(el, props));
 const people = {
@@ -72,17 +72,38 @@ const DATA = {
 };
 const NOW = new Date('2026-12-19T14:00:00');
 
-test('the navigation shows only what each role can use', () => {
+test('the sidebar shows only what each role can use', () => {
   const keys = (who) => navItems(people[who]).map((n) => n.label);
-  // Every role reaches Suppliers (reviewers read only); invoices for all three; payments for payers and approvers.
-  assert.deepEqual(keys('reviewer'), ['Dashboard', 'Invoices', 'Suppliers']);
-  assert.deepEqual(keys('approver'), ['Dashboard', 'Invoices', 'Payments', 'Suppliers', 'Reconciliation', 'Reports']);
-  assert.deepEqual(keys('payer'), ['Dashboard', 'Invoices', 'Payments', 'Suppliers', 'Reconciliation']);
-  assert.deepEqual(keys('admin'), ['Dashboard', 'Invoices', 'Payments', 'Suppliers', 'Reconciliation', 'Reports'], 'an administrator holds every role');
-  const html = render(SimpleNav, { user: people.payer, active: 'dashboard' });
+  // The sidebar (app shell) names the screens in full and adds Supplier emails (it was reached
+  // from Invoices) and, for administrators, Settings (Full view). The roles are the same as before.
+  assert.deepEqual(keys('reviewer'), ['Home', 'Invoices', 'Supplier emails', 'Suppliers']);
+  assert.deepEqual(keys('approver'), ['Home', 'Invoices', 'Payments', 'Supplier emails', 'Bank reconciliation', 'Month-end report', 'Suppliers']);
+  assert.deepEqual(keys('payer'), ['Home', 'Invoices', 'Payments', 'Supplier emails', 'Bank reconciliation', 'Suppliers']);
+  assert.deepEqual(
+    keys('admin'),
+    ['Home', 'Invoices', 'Payments', 'Supplier emails', 'Bank reconciliation', 'Month-end report', 'Suppliers', 'Settings'],
+    'an administrator holds every role, and has Settings',
+  );
+  const html = render(SimpleNav, { user: people.payer, active: 'dashboard', badges: { invoices: 17 } });
   assert.match(html, /<nav class="cc-nav" aria-label="Main">/);
-  assert.match(html, /aria-current="page">Dashboard</);
-  assert.doesNotMatch(html, /Reports/, 'a payer has no Reports');
+  assert.match(html, /aria-current="page" data-nav="dashboard">/);
+  assert.match(html, /<p class="cc-nav-section" id="cc-nav-agent">Finance agent<\/p>/);
+  assert.match(html, /<span class="cc-nav-badge" aria-hidden="true">17<\/span><span class="sr-only">, 17 waiting<\/span>/);
+  assert.doesNotMatch(html, /Month-end report|Settings/, 'a payer has no reports and no settings');
+  // Collapsed: icons only; each label stays for screen readers and as the tooltip.
+  const small = render(SimpleNav, { user: people.payer, collapsed: true });
+  assert.match(small, /title="Payments"/);
+  assert.match(small, /<span class="cc-nav-label sr-only">Payments<\/span>/);
+});
+
+test('the sidebar badges come from /api/my-tasks counts', () => {
+  assert.deepEqual(navBadges({ tasks: { invoices: { count: 17 }, supplierEmails: { count: 2 }, bankLines: { count: 0 }, payments: { count: 3 }, bankChanges: { count: 1 } } }), {
+    invoices: 17,
+    payments: 3,
+    emails: 2,
+    suppliers: 1,
+  });
+  assert.deepEqual(navBadges(null), {});
 });
 
 test('the header: the main role and initials', () => {
@@ -138,17 +159,49 @@ test('the decisions table: exactly the rows /api/my-tasks gives, each with its c
   assert.doesNotMatch(none, /Review all in order/);
 });
 
-test('greeting, date and the quick actions by role', () => {
+test('the hero: greeting, date, the summary sentence and the quick actions by role', () => {
   const html = render(Dashboard, { data: DATA, user: people.reviewer, now: NOW });
+  assert.match(html, /<section class="cc-hello" aria-label="Today">/);
   assert.match(html, /<h1>Good afternoon, Rita<\/h1>/);
   assert.match(html, /Saturday,? 19 December 2026/);
+  assert.match(html, /<p class="cc-briefing">AUD 29,236.46 is overdue across 9 invoices.<\/p>/);
   assert.match(html, />Check the mailbox<\/button>/);
   assert.match(html, />Add an invoice<\/button>/);
   const payer = render(Dashboard, { data: DATA, user: people.payer, now: NOW });
   assert.doesNotMatch(payer, /Check the mailbox|Add an invoice/, 'a payer adds no invoices');
+  assert.match(payer, />Start with the first invoice<\/button>/);
 });
 
-test('the right column: problems by value, the bank statement, payments due in 7 days, and other tasks', () => {
+test('Home: one row of four figures, alert lines only when there is something to act on, and at most two cards beside the list', () => {
+  const html = render(Dashboard, { data: DATA, user: people.approver, now: NOW, onProblems: () => {} });
+  assert.equal((html.match(/data-figure="/g) || []).length, 4);
+  // "Problems caught, by value" moved to its own screen, linked from its figure.
+  assert.doesNotMatch(html, /Problems caught, by value/);
+  assert.match(html, /data-figure="problems">[\s\S]*?>See them by value<\/button>/);
+  // The bank statement: one alert line above the list, only when lines are waiting.
+  assert.match(html, /<div class="cc-alert cc-bank-alert" role="note">/);
+  assert.match(html, /3 statement lines don’t match a payment yet/);
+  assert.match(html, />Match the lines<\/button>/);
+  assert.ok(html.indexOf('cc-bank-alert') < html.indexOf('cc-decisions'), 'the alert is above the list');
+  const matched = render(Dashboard, { data: { ...DATA, dashboard: { ...DASH, bank: { unmatched: 0, statements: 1 } } }, user: people.approver, now: NOW });
+  assert.doesNotMatch(matched, /cc-bank-alert|Match the lines/);
+  // The right column: Payments in the next 7 days (and, for administrators, Handled by the agent today).
+  assert.match(html, /<aside class="cc-aside"/);
+  assert.match(html, /Payments in the next 7 days/);
+  assert.match(html, /1 approved invoice, AUD 18,029\.00 in all/);
+  assert.equal((html.match(/class="cc-card cc-side/g) || []).length, 1);
+  // "Also waiting for you" is in the hero now: one button per kind of task, with its count.
+  const hero = html.slice(html.indexOf('cc-hello'), html.indexOf('cc-figures'));
+  assert.match(hero, /<span id="cc-other-title" class="cc-also-title">Also waiting for you:<\/span>/);
+  assert.match(hero, /class="cc-task simple-card-supplierEmails"[^>]*><span>Supplier emails<\/span><span class="cc-task-count">2<\/span>/);
+  // A reviewer: no bank line, no payment card, so the list takes the whole width.
+  const reviewer = render(Dashboard, { data: { ...DATA, dashboard: { ...DASH, bank: null, payments7: null } }, user: people.reviewer, now: NOW });
+  assert.doesNotMatch(reviewer, /Bank statement|statement lines|Payments in the next 7 days|cc-aside/);
+  assert.match(reviewer, /class="cc-columns cc-columns-single"/);
+  assert.equal(money(1402.5), 'AUD 1,402.50');
+});
+
+test('the problems by value: their own screen, largest first', () => {
   const bars = problemBars(DASH.problems.byType);
   assert.deepEqual(
     bars.map((b) => [b.label, b.pct]),
@@ -158,16 +211,9 @@ test('the right column: problems by value, the bank statement, payments due in 7
       ['Possible duplicate', 49],
     ],
   );
-  const html = render(Dashboard, { data: DATA, user: people.approver, now: NOW });
+  const html = render(ProblemsPage, { data: DATA });
+  assert.match(html, /<h1>Problems caught before payment<\/h1>/);
+  assert.match(html, /AUD 7,845.86 across 5 invoices held back by the checks/);
   assert.match(html, /Problems caught, by value/);
-  assert.match(html, /3 statement lines don’t match a payment yet/);
-  assert.match(html, />Match the lines<\/button>/);
-  assert.match(html, /Payments in the next 7 days/);
-  assert.match(html, /1 approved invoice, AUD 18,029\.00 in all/);
-  assert.match(html, /Also waiting for you/);
-  assert.match(html, /<strong>Supplier emails<\/strong><br\/><span class="cc-muted">2 supplier emails need a person\.<\/span>/);
-  // A reviewer's dashboard has no bank or payment card (the server sends none).
-  const reviewer = render(Dashboard, { data: { ...DATA, dashboard: { ...DASH, bank: null, payments7: null } }, user: people.reviewer, now: NOW });
-  assert.doesNotMatch(reviewer, /Bank statement|Payments in the next 7 days/);
-  assert.equal(money(1402.5), 'AUD 1,402.50');
+  assert.ok(html.indexOf('Price above the purchase order') < html.indexOf('Possible duplicate'));
 });

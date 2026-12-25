@@ -121,6 +121,8 @@ export const config = {
     maxFailedLogins: num(process.env.LOGIN_MAX_FAILURES, 5),
     lockMinutes: num(process.env.LOGIN_LOCK_MINUTES, 15),
     loginRateLimit: { windowMinutes: num(process.env.LOGIN_RATE_LIMIT_WINDOW_MINUTES, 15), max: num(process.env.LOGIN_RATE_LIMIT_MAX, 20) },
+    // "Request access" on the sign-in page, per address per hour.
+    accessRequestRateLimit: { max: num(process.env.ACCESS_REQUEST_RATE_LIMIT_MAX, 5) },
   },
 
   // Payment scheduling and execution (see agent/finance/businessDays.js and

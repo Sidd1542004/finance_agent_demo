@@ -37,6 +37,26 @@ export const User = model(
   ),
 );
 
+// "Request access" on the sign-in page: a person asks for an account. No account and no role
+// until an administrator approves it (services/accessRequests.js); every step is audited.
+export const AccessRequest = model(
+  'AccessRequest',
+  new Schema(
+    {
+      name: { type: String, required: true, trim: true, maxlength: 100 },
+      email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254, index: true },
+      note: { type: String, default: '', maxlength: 500 },
+      status: { type: String, enum: ['pending', 'approved', 'declined'], default: 'pending', index: true },
+      decidedBy: { type: { _id: false, id: String, name: String }, default: undefined },
+      decidedAt: { type: Date, default: undefined },
+      roles: { type: [String], default: undefined }, // the roles given on approval
+      reason: { type: String, default: undefined, maxlength: 500 }, // why it was declined
+      userId: { type: String, default: undefined }, // the account made on approval
+    },
+    { timestamps: true },
+  ),
+);
+
 // One row per signed-in browser. Only the SHA-256 of the cookie's token is
 // stored, so a database read does not give anyone a usable session.
 // MongoDB deletes expired sessions itself (TTL index).
@@ -596,8 +616,13 @@ export const VendorQuery = model(
 const outboxSchema = new Schema(
   {
     // supplier_dispute: a query about an invoice's variance, written when a person sends it (services/supplierDisputes.js).
+    // access_approved: tells a person who requested access that an administrator approved it (services/accessRequests.js).
     // unmatched_reply: the agent's one reply to the sender of an emailed invoice it rejected as unmatched (services/automation.js).
-    kind: { type: String, enum: ['query_reply', 'payment_success', 'payment_processing', 'payment_failed', 'supplier_dispute', 'unmatched_reply'], default: 'query_reply' },
+    kind: {
+      type: String,
+      enum: ['query_reply', 'payment_success', 'payment_processing', 'payment_failed', 'supplier_dispute', 'unmatched_reply', 'access_approved'],
+      default: 'query_reply',
+    },
     queryId: {
       type: Schema.Types.ObjectId,
       ref: 'VendorQuery',

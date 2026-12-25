@@ -186,14 +186,49 @@ To run it the way Vercel does, on one port: `npm run build --prefix client`, the
 month, a PDF upload, a bank statement and the month-end report against any deployment.
 It resets the data, so only use it on a demo.
 
-## Simple mode: the dashboard
+## Sign-in and access requests
 
-After sign-in everyone lands on Simple mode's dashboard ("Command centre"), built from
-`GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part):
+The sign-in page is split: the Profitis brand panel (a short header on phones) and the form.
+"Sample data only…" shows only when `DEMO_MODE=true` (`GET /api/auth/me` says so, and nothing
+else about the server, while signed out). **Request access** takes a name, a work email and an
+optional note: a pending request with no account and no role (`POST /api/auth/access-requests`,
+rate limited per address, `ACCESS_REQUEST_RATE_LIMIT_MAX`, default 5 an hour). The answer is the
+same whether or not the email already has an account, so the form cannot be used to find out who
+works here. Administrators see the requests in **Full view → Admin → Access requests** and approve
+one (choosing the roles and a first password, which creates the account through the usual user
+rules) or decline it. On approval the person is emailed (the simulated outbox outside Production);
+the email never contains the password, which the administrator gives them another way. Every step
+is in the audit log.
 
-- **Navigation by role**: Dashboard and Suppliers for everyone (reviewers read only);
-  Invoices (reviewer, approver, payer); Payments (payer, approver); Reconciliation (payer,
-  approver); Reports (approver, admin). Each opens its Simple-mode page or wizard (below).
+## Simple mode: the frame and Home
+
+Every Simple screen has the same frame (`client/src/simple/Shell.jsx`):
+
+- **Sidebar** (navy): the logo, then **Finance agent** with this person's screens, each only for
+  the roles that may open it: Home and Suppliers for everyone (reviewers read only); Invoices,
+  Supplier emails (reviewer, approver, payer); Payments, Bank reconciliation (payer, approver);
+  Month-end report (approver, admin); Settings (administrators, in Full view). Badges show the
+  counts from `GET /api/my-tasks`. **Collapse** leaves the icons (remembered in the browser).
+  On phones the sidebar is a menu the top bar's button opens.
+- **Top bar**: **Search screens and actions** (the **/** key focuses it; it offers only what the
+  role may open, the same rule as the sidebar and the `?screen=` guard), the AI pill (`AI on:
+  <model>` or `AI off`), **Ask the agent**, **+** (Add an invoice, reviewers) and the profile
+  menu (name, roles, Sign out; for administrators also the Simple / Full switch, Load demo month
+  and Reset, which still asks twice).
+
+After sign-in everyone lands on **Home**, built from
+`GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part). It fits a
+1280×800 laptop with the decisions list in view:
+
+- **The banner**: the date, the greeting, the person's summary sentence, **Also waiting for
+  you** (supplier emails, queries, bank-detail changes, bank lines, with counts) and their main
+  actions (reviewers: Check the mailbox, Add an invoice).
+- **Alert lines**, only when there is something to act on: bank statement lines to match, and
+  (administrators) payments the agent couldn't schedule, which open to show which and why.
+- **Two columns**: the decisions waiting for this person (approvers: Ready to approve first) and
+  at most two cards: Handled by the agent today (administrators) and Payments in the next 7 days
+  (payers, approvers). **Problems caught, by value** has its own screen (`?screen=problems`),
+  opened from its key figure.
 - **Four key figures**: overdue (amount, count, oldest due date); decisions waiting for you,
   split into ready (the agent found nothing) and need a look; problems caught before payment
   (distinct invoices and their value in the busiest 30 days of the last 90); and handled by
@@ -266,7 +301,7 @@ invoice page". This is a presentation choice: every endpoint keeps its own role 
 - **Ask the agent**: a button in the top bar of every Simple screen opens the existing Ask panel (read-only,
   scoped to the person by the server); an invoice page offers preset questions.
 - **Add an invoice**: a file, **pasted text**, a sample, or the mailbox.
-- **Bank statements** (*Reconciliation*): payers upload a file or paste the text, and process
+- **Bank statements** (*Bank reconciliation*): payers upload a file or paste the text, and process
   again one that could not be reconciled; approvers look.
 - **Payments**: **Payment history** (payers and approvers) with each payment's detail; payers
   draft notices to the supplier, approvers send or discard them. Reviewers get no payment
@@ -286,7 +321,7 @@ filters, the actions offered, the notices, the forced Simple view).
 
 ## Demo script
 
-Sign in as an administrator and press **Load demo month** first. It wipes everything and
+Sign in as an administrator and press **Load demo month** (in the profile menu) first. It wipes everything and
 runs the seven sample invoices through the agent (one of them twice). Then, as people
 would: Priya approves the clean invoice and the received quantity of the pallets invoice
 ($727.10 of $811.80), Sam schedules both payments by cheque (paid outside the system, so

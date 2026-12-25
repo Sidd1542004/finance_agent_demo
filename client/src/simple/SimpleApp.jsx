@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Dashboard } from './dashboard.js';
+import { Dashboard, ProblemsPage, navBadges, navKeyFor } from './dashboard.js';
+import Shell from './Shell.jsx';
 import AddWizard from './AddWizard.jsx';
 import ReviewWizard from './ReviewWizard.jsx';
 import PaymentRunWizard from './PaymentRunWizard.jsx';
@@ -27,9 +28,14 @@ const TASK_SCREEN = {
   bankLines: { screen: 'reconcile' },
 };
 
-export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => {} }) {
+/**
+ * shell: what the frame needs from App (health, summary, admin { fullAllowed, view,
+ * chooseView, demoReset, loadDemo, reset }, busy, onSignOut, banners).
+ */
+export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => {}, shell = {} }) {
   const [route, setRoute] = useState(() => parseRoute(window.location.search, user));
   const [tasks, setTasks] = useState(null);
+  const [badges, setBadges] = useState({}); // the sidebar's counts, from the last /api/my-tasks
 
   // The address bar holds the screen and the step; Back and Forward move through them.
   const go = useCallback(
@@ -54,15 +60,25 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
     () =>
       api
         .myTasks()
-        .then(setTasks)
+        .then((t) => {
+          setTasks(t);
+          setBadges(navBadges(t));
+        })
         .catch((err) => onError(err.message)),
     [onError],
   );
-  // The dashboard and the invoices page: always a fresh list (never the one from before a decision).
+  // The dashboard, the invoices page and the problems page: always a fresh list (never the
+  // one from before a decision). Elsewhere the sidebar's counts are refreshed quietly.
   useEffect(() => {
-    if (route.screen !== 'home' && route.screen !== 'invoices') return;
-    setTasks(null);
-    loadTasks();
+    if (['home', 'invoices', 'problems'].includes(route.screen)) {
+      setTasks(null);
+      loadTasks();
+      return;
+    }
+    api
+      .myTasks()
+      .then((t) => setBadges(navBadges(t)))
+      .catch(() => {});
   }, [route.screen, loadTasks]);
 
   const home = () => go({ screen: 'home' });
@@ -100,6 +116,7 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
   else if (s === 'reconcile') body = <ReconcileWizard user={user} onError={onError} onExit={home} />;
   else if (s === 'reports') body = <ReportsPage user={user} onError={onError} onExit={home} />;
   else if (!tasks) body = <p className="hint">Loading your tasks…</p>;
+  else if (s === 'problems') body = <ProblemsPage data={tasks} onExit={home} />;
   else if (s === 'invoices')
     body = (
       <InvoicesPage data={tasks} user={user} onReview={review} onOpen={openInvoice} onAdd={() => go({ screen: 'add' })} onEmails={() => go({ screen: 'emails' })} onExit={home} />
@@ -116,12 +133,38 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
         onOpen={openCard}
         onBank={() => go({ screen: 'reconcile' })}
         onOpenInvoice={(id) => go({ screen: 'invoice', id })}
+        onProblems={() => go({ screen: 'problems' })}
+        onPayments={() => go({ screen: 'payments' })}
       />
     );
 
+  // The sidebar and the search: a Simple screen, or for administrators a Full view screen.
+  const onGo = (target) => {
+    if (target.full) return onOpenFull({ tab: target.full });
+    if (target.view) return shell.admin?.chooseView(target.view);
+    go({ screen: target.screen, ...(target.source ? { source: target.source } : {}) });
+  };
   return (
-    <div className="layout simple">
-      <main className={`main simple-main${WIZARD_SCREENS.includes(s) ? ' simple-main-wizard' : ' simple-main-dashboard'}`}>{body}</main>
-    </div>
+    <Shell
+      user={user}
+      health={shell.health}
+      summary={shell.summary}
+      badges={badges}
+      active={navKeyFor(s)}
+      onNav={(item) => onGo(item.full ? { full: item.full } : { screen: item.screen })}
+      onGo={onGo}
+      onOpenInvoice={openInvoice}
+      onError={onError}
+      admin={shell.admin || {}}
+      busy={shell.busy}
+      onSignOut={shell.onSignOut}
+      banners={shell.banners}
+    >
+      <div className="layout simple">
+        <main id="simple-main" tabIndex={-1} className={`main simple-main${WIZARD_SCREENS.includes(s) ? ' simple-main-wizard' : ' simple-main-dashboard'}`}>
+          {body}
+        </main>
+      </div>
+    </Shell>
   );
 }

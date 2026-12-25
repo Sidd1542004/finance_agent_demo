@@ -100,8 +100,13 @@ test('administrators: "Handled by the agent today" and "Payments the agent could
   assert.match(html, /Payments the agent couldn’t schedule/);
   assert.match(html, /BG-2026-0914/);
   assert.match(html, /No verified bank details\./);
+  // An alert line that opens to show which and why (Home keeps only what needs acting on).
+  assert.match(html, /<details class="cc-alert cc-unscheduled">/);
+  assert.match(html, /1 approved invoice need a person|1 approved invoice/);
+  // Nothing the agent could not schedule: no line at all (it used to be an empty card saying "None").
   const empty = render(Dashboard, { data: dash({ agentToday: today, unscheduled: [] }), user: people.admin });
-  assert.match(empty, /None: every approved payment the agent tried was scheduled/);
+  assert.doesNotMatch(empty, /couldn’t schedule/);
+  assert.match(empty, /Handled by the agent today/);
   // The server sends null for everyone else, so the cards are not drawn.
   for (const user of [people.reviewer, people.approver, people.payer]) {
     const other = render(Dashboard, { data: dash(), user });

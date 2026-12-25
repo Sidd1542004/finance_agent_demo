@@ -14,9 +14,7 @@ import AskView from './views/Ask.jsx';
 import Login from './views/Login.jsx';
 import SimpleApp from './simple/SimpleApp.jsx';
 import { viewInAddress, rememberedView, rememberView } from './simple/route.js';
-import { SimpleNav, roleLabel, initials, navKeyFor } from './simple/dashboard.js';
 import { effectiveView, mayUseFullView } from './simple/browse.js';
-import { AskButton } from './simple/AskPanel.jsx';
 
 // The Finance Operations Agent's workflows. `admin`: shown to administrators only.
 const TABS = [
@@ -125,7 +123,6 @@ export default function App() {
   // Simple mode (step-by-step screens) or Full view (every screen, as before).
   // Simple is the default after sign-in; each person's choice is remembered.
   const [view, setView] = useState(null);
-  const [simpleScreen, setSimpleScreen] = useState('home'); // for the nav's highlight
   useEffect(() => {
     if (!userId) {
       setView(null);
@@ -202,36 +199,80 @@ export default function App() {
   const noRole = Boolean(user) && !hasRole(user, ...Object.keys(ROLE_LABEL));
   const tabs = noRole ? [] : TABS.filter(([, , , role]) => !role || hasRole(user, role));
   const View = noRole ? NoRole : (tabs.find(([id]) => id === tab) || tabs[0])[2];
-  const simple = Boolean(user) && view === 'simple' && !noRole;
-  // Simple mode's navigation: each item opens its Simple page (the address holds it; SimpleApp follows).
-  const pickNav = (item) => {
-    window.history.pushState(null, '', item.screen === 'home' ? '?view=simple' : `?view=simple&screen=${item.screen}`);
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  };
+  const signedOut = reachable && session && !user;
+
+  const banners = (
+    <>
+      {error && (
+        <div className="banner" role="alert">
+          <span>{error}</span>
+          <button className="banner-close" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {notice && !error && (
+        <div className="banner banner-ok" role="status">
+          <span>{notice}</span>
+          <button className="banner-close" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  // Signed out: the sign-in page, full screen (it has its own brand panel).
+  if (signedOut)
+    return (
+      <div className="app app-signin">
+        {banners}
+        <Login
+          setupRequired={session.setupRequired}
+          setupEnabled={session.setupEnabled}
+          demoMode={Boolean(session.demoMode)}
+          onSignedIn={(u) => {
+            setError(null);
+            setSession({ user: u, setupRequired: false, setupEnabled: false });
+          }}
+        />
+      </div>
+    );
+
+  // Simple mode: its own frame (sidebar and top bar, simple/Shell.jsx).
+  if (health && user && view === 'simple' && !noRole)
+    return (
+      <div className="app app-simple">
+        <SimpleApp
+          key={`simple-${version}`}
+          user={user}
+          health={health}
+          onError={setError}
+          onOpenFull={openFull}
+          shell={{
+            health,
+            summary,
+            busy,
+            onSignOut: signOut,
+            banners,
+            admin: { fullAllowed, view, chooseView, demoReset: Boolean(health.demoReset && hasRole(user, 'admin')), loadDemo, reset },
+          }}
+        />
+      </div>
+    );
 
   return (
-    <div className={simple ? 'app app-simple' : 'app'}>
+    <div className="app">
       <header className="topbar">
         <div className="topbar-row">
           <span className="brand-name">Finance Operations Agent</span>
-          {simple && <SimpleNav user={user} active={navKeyFor(simpleScreen)} onPick={pickNav} />}
           <div className="topbar-right">
-            {/* Ask the agent, on every Simple screen: in the top bar, so it never covers the page. */}
-            {simple && (
-              <AskButton
-                onError={setError}
-                openInvoice={(id) => {
-                  window.history.pushState(null, '', `?view=simple&screen=invoice&id=${id}`);
-                  window.dispatchEvent(new PopStateEvent('popstate'));
-                }}
-              />
-            )}
             {health && (
               <span
                 className={`reader reader-${health.reader.mode}`}
                 title={health.reader.mode === 'groq' ? `AI reader: ${health.reader.model}` : 'No Groq key is set: the rules reader reads invoices.'}
               >
-                {simple ? (health.reader.mode === 'groq' ? 'AI on' : 'AI off') : health.reader.mode === 'groq' ? `AI on: ${health.reader.model}` : 'AI off: no Groq key set'}
+                {health.reader.mode === 'groq' ? `AI on: ${health.reader.model}` : 'AI off: no Groq key set'}
               </span>
             )}
             {summary?.readerFallback?.invoicesWaiting > 0 && (
@@ -261,13 +302,8 @@ export default function App() {
             )}
             {user && (
               <span className="whoami">
-                {simple && (
-                  <span className="whoami-avatar" aria-hidden="true">
-                    {initials(user.name)}
-                  </span>
-                )}
                 <span className="whoami-name">{user.name}</span>
-                <span className="whoami-roles">{simple ? roleLabel(user) : user.roles.map((r) => ROLE_LABEL[r] || r).join(', ') || 'No role yet'}</span>
+                <span className="whoami-roles">{user.roles.map((r) => ROLE_LABEL[r] || r).join(', ') || 'No role yet'}</span>
                 <button className="btn btn-on-navy" onClick={signOut} disabled={Boolean(busy)}>
                   Sign out
                 </button>
@@ -294,35 +330,9 @@ export default function App() {
         )}
       </header>
 
-      {error && (
-        <div className="banner" role="alert">
-          <span>{error}</span>
-          <button className="banner-close" onClick={() => setError(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {notice && !error && (
-        <div className="banner banner-ok" role="status">
-          <span>{notice}</span>
-          <button className="banner-close" onClick={() => setNotice(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
+      {banners}
 
-      {reachable && session && !user ? (
-        <Login
-          setupRequired={session.setupRequired}
-          setupEnabled={session.setupEnabled}
-          onSignedIn={(u) => {
-            setError(null);
-            setSession({ user: u, setupRequired: false, setupEnabled: false });
-          }}
-        />
-      ) : health && user && view === 'simple' && !noRole ? (
-        <SimpleApp key={`simple-${version}`} user={user} health={health} onError={setError} onOpenFull={openFull} onScreen={setSimpleScreen} />
-      ) : health && user && view ? (
+      {health && user && view ? (
         <View
           key={`${tab}-${version}-${tab === 'invoices' ? openInvoiceId || '' : ''}`}
           health={health}

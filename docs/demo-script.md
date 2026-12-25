@@ -12,7 +12,8 @@ errors, and `e2e/` rehearses it with the automations on or off (it reads which f
 2. **Accounts.** As an administrator, open **Full view → Admin** and make three users, each with one
    role: a reviewer, an approver and a payer. They must be three different people: the approver
    cannot schedule the payment for an invoice they approved.
-3. **Fresh demo month.** As the administrator, press **Load demo month** in the top bar. It deletes
+3. **Fresh demo month.** As the administrator, open the profile menu (your name, top right) and press
+   **Load demo month**. It deletes
    everything and loads the September/October demo invoices. Wait for it to finish.
 4. **Three windows that don't share a sign-in.** Windows of the same browser share the session, so
    use, for example, Chrome, a Chrome incognito window and Edge (or three Chrome profiles). Sign in
@@ -45,9 +46,13 @@ what needs them today. Here are three of them: a reviewer, an approver and a pay
 
 Point at, top to bottom:
 
-- **The navigation.** "Only what Rita's role uses: the dashboard and invoices. Sam the payer sees
-  Payments and Reconciliation instead."
-- **The briefing line and the four figures.** "Overdue, with the oldest due date; the decisions
+- **The sidebar.** "Only what Rita's role uses: Home, Invoices (the badge is how many wait for her),
+  Supplier emails and Suppliers. Sam the payer sees Payments and Bank reconciliation instead." Press
+  **/** to show the search: it offers only the screens and actions her role may use.
+- **The banner.** The date, the greeting, the summary sentence and, when there is any, **Also
+  waiting for you** (supplier emails, queries, bank lines) with their counts. **Check the mailbox**
+  and **Add an invoice** are her two buttons.
+- **The four figures.** "Overdue, with the oldest due date; the decisions
   waiting for her, ready or needing a look; the problems the checks caught before anything was paid,
   and their value; and what the agent handled this month. The hours saved are an estimate at 6
   minutes per invoice, and it says so. Every figure comes from the records, not the AI."
@@ -58,10 +63,12 @@ Point at, top to bottom:
   as a duplicate of invoice HOS-10482 (identical document)", with **Open the original**. "An
   approver can reopen it if it is not a copy." CPS-0388 says why too: no known supplier, no purchase
   order.
-- **On the right.** "The problems caught, by value; and for payers and approvers, the bank statement
-  and the payments due in the next 7 days."
+- **On the right** (payers and approvers): "The payments due in the next 7 days." The problems caught
+  by value are one click away: **See them by value** on the figure. Bank statement lines waiting for
+  a match show as one line above the list, only when there are any.
 - **One screen for everyone.** Rita, Priya and Sam have no Simple / Full switch: everything they do
-  is in Simple mode. Only the administrator (Ada) has the switch, for settings and users.
+  is in Simple mode. Only the administrator (Ada) has it, in her profile menu with Load demo month
+  and Reset, for settings and users.
 - **Ask the agent** (in the top bar, on every screen). "Ask anything about the records; it answers
   from them and never changes anything."
 
@@ -129,7 +136,7 @@ system's roles. The approver decides; the reviewer parks invoices that need more
 
 1. Refresh Priya's dashboard. Her main task is **Ready to approve**; anything that needs a look
    first is listed under it. "Approving is the one step that stays with a person." **Also waiting
-   for you** shows the supplier queries (the agent's; *automations off:* the one Rita sent).
+   for you**, in the banner, shows the supplier queries (the agent's; *automations off:* the one Rita sent).
 2. Click **Review** on the BG-2026-0914 row. "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
 3. Click **Decide**. "Priya only gets Approve and Reject: the decisions an approver makes."
 4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
@@ -175,8 +182,8 @@ paying by cheque" on the warnings, schedule and Done steps.
 
 ### 11:15 to 12:00: close
 
-- Optional: Sam **Reconciliation** (one statement line at a time), Priya **Reports → Generate
-  report** (the month-end report, written from this month's records), Rita
+- Optional: Sam **Bank reconciliation** (one statement line at a time), Priya **Month-end report →
+  Generate report** (the month-end report, written from this month's records), Rita
   **Invoices → Supplier emails** (a bank-detail request is never answered).
 - Optional: Rita **Invoices → All invoices**, search *bluegum*, **Open**: the invoice page with its
   history, **More actions** and the preset questions for **Ask the agent**. Priya on an approved
@@ -193,7 +200,7 @@ paying by cheque" on the warnings, schedule and Done steps.
 - **"This invoice changed; here's the latest."** Someone else acted on the same invoice. The latest
   is already on screen: continue from step 1.
 - **A card doesn't update.** Click **Back to my tasks** or refresh the page.
-- **Start again.** As the administrator, press **Load demo month** (deletes everything), then
+- **Start again.** As the administrator, open the profile menu and press **Load demo month** (deletes everything), then
   refresh the three windows. With the AI reader on, it takes a little longer than before: when
   Groq's per-minute limit is reached it now waits and tries again, instead of leaving invoices
   flagged "AI reader unavailable".

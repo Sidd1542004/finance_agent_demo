@@ -19,13 +19,15 @@ const SCENARIO_LABEL = {
 
 export default function AdminView({ user, onError, onNotice, openInvoice }) {
   const [users, setUsers] = useState({ items: [], roles: [] });
+  const [requests, setRequests] = useState({ pending: [], decided: [], roles: [] });
   const [bank, setBank] = useState(null);
   const [suppliers, setSuppliers] = useState([]);
   const [busy, run] = useBusy(onError);
 
   const load = useCallback(async () => {
-    const [u, b, s] = await Promise.all([api.users(), api.simBankAdmin(), api.suppliers()]);
+    const [u, b, s, r] = await Promise.all([api.users(), api.simBankAdmin(), api.suppliers(), api.accessRequests()]);
     setUsers(u);
+    setRequests(r);
     setBank(b);
     setSuppliers(s.items);
   }, []);
@@ -42,10 +44,109 @@ export default function AdminView({ user, onError, onNotice, openInvoice }) {
 
   return (
     <div className="admin">
+      <AccessRequests requests={requests} busy={busy} act={act} onNotice={onNotice} />
       <Users users={users} me={user} busy={busy} act={act} />
       {bank && <SimBank bank={bank} suppliers={suppliers} busy={busy} act={act} />}
       <Ingestion onError={onError} onNotice={onNotice} openInvoice={openInvoice} />
     </div>
+  );
+}
+
+// "Request access" from the sign-in page: nobody has an account or a role until approved here.
+function AccessRequests({ requests, busy, act, onNotice }) {
+  const [open, setOpen] = useState(null); // the request being approved: { id, roles, password }
+  const toggle = (list, role) => (list.includes(role) ? list.filter((r) => r !== role) : [...list, role]);
+  const working = Boolean(busy);
+  return (
+    <section className="panel access-requests" aria-labelledby="access-title">
+      <h2 id="access-title">Access requests{requests.pending.length ? ` (${requests.pending.length})` : ''}</h2>
+      <p className="hint">
+        People who used Request access on the sign-in page. Approving one creates their account with the roles you choose and the first password you set; they are emailed that they
+        were approved (never the password: give it to them another way). Declining makes no account.
+      </p>
+      {requests.pending.length === 0 ? (
+        <p className="hint" role="status">
+          No request is waiting.
+        </p>
+      ) : (
+        <ul className="access-list">
+          {requests.pending.map((r) => (
+            <li key={r.id} className="access-item" data-request={r.email}>
+              <div>
+                <strong>{r.name}</strong> {r.email}
+                <span className="hint"> asked {when(r.requestedAt)}</span>
+                {r.note ? <p className="access-note">“{r.note}”</p> : null}
+              </div>
+              {open?.id === r.id ? (
+                <div className="access-approve">
+                  <fieldset className="role-picks">
+                    <legend className="field-label">Roles for {r.name}</legend>
+                    {requests.roles.map((role) => (
+                      <label key={role}>
+                        <input type="checkbox" checked={open.roles.includes(role)} onChange={() => setOpen({ ...open, roles: toggle(open.roles, role) })} /> {ROLE_LABEL[role]}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <label className="field-label" htmlFor={`ar-pw-${r.id}`}>
+                    First password (12+ characters)
+                  </label>
+                  <input id={`ar-pw-${r.id}`} type="password" autoComplete="new-password" value={open.password} onChange={(e) => setOpen({ ...open, password: e.target.value })} />
+                  <div className="decision-actions">
+                    <button
+                      className="btn btn-primary"
+                      disabled={working || !open.roles.length || open.password.length < 12}
+                      onClick={() =>
+                        act(`approve-${r.id}`, async () => {
+                          const res = await api.approveAccessRequest(r.id, { roles: open.roles, password: open.password });
+                          setOpen(null);
+                          onNotice(
+                            `${r.name} can sign in now. ${res.email?.status === 'sent' ? 'They were emailed that they were approved.' : 'The approval email was not sent: tell them yourself.'}`,
+                          );
+                        })
+                      }
+                    >
+                      Approve and create the account
+                    </button>
+                    <button className="btn btn-outline" disabled={working} onClick={() => setOpen(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="row-actions">
+                  <button className="btn btn-primary" disabled={working} onClick={() => setOpen({ id: r.id, roles: [], password: '' })}>
+                    Approve…
+                  </button>
+                  <button
+                    className="btn btn-outline"
+                    disabled={working}
+                    onClick={() => {
+                      const reason = window.prompt(`Decline ${r.name}'s request? Optional: why (kept in the audit log, not sent to them).`);
+                      if (reason !== null) act(`decline-${r.id}`, () => api.declineAccessRequest(r.id, reason));
+                    }}
+                  >
+                    Decline
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {requests.decided.length > 0 && (
+        <details className="access-decided">
+          <summary>Recently decided ({requests.decided.length})</summary>
+          <ul>
+            {requests.decided.map((r) => (
+              <li key={r.id}>
+                {r.name} ({r.email}): {r.status === 'approved' ? `approved as ${r.roles.map((x) => ROLE_LABEL[x] || x).join(', ')}` : 'declined'} by {r.decidedBy},{' '}
+                {when(r.decidedAt)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }
 
