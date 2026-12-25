@@ -26,8 +26,16 @@ export function documentButtons(documents = []) {
     enabled: Boolean(d.available),
     reason: d.available ? null : d.reason || 'Not available.',
     // Disabled: say why. Available as text instead of the original: say that too.
-    note: !d.available ? d.reason || 'Not available.' : d.source === 'text' ? d.reason : null,
+    note: !d.available ? d.reason || 'Not available.' : d.source === 'text' ? d.reason : d.source === 'recorded' ? recordedSlipText(d) : null,
+    // A slip recorded in the app is a sentence of its own ("Delivery slip recorded by …").
+    sentence: Boolean(d.available && d.source === 'recorded'),
   }));
+}
+
+/** "Delivery slip recorded by Rita R, 25 Dec 2026", for a slip recorded in the app (not imported). */
+export function recordedSlipText(d) {
+  const day = d.recordedAt ? new Date(d.recordedAt).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  return `Delivery slip recorded by ${d.recordedBy || 'a person'}${day ? `, ${day}` : ''}${d.filename ? ` (${d.filename})` : ''}.`;
 }
 
 /** On a phone, a document opens in a new tab. */

@@ -38,9 +38,11 @@ test('three settings with their limits and the delivery-slip switch; the documen
       ['matchThreshold', 85, 100, 1],
       ['priceTolerancePct', 0, 10, 0.5],
       ['confidenceFloor', 50, 100, 1],
+      ['slipRecorderRoles', undefined, undefined, undefined],
       ['requireDeliverySlip', undefined, undefined, undefined],
       // What the agent does on its own (switches; off in the tests: test-support/isolate.js AGENT_AUTOMATION=off).
       ['autoSchedulePayments', undefined, undefined, undefined],
+      ['autoScheduleMaxAmount', 0, 1000000, 0.01],
       ['autoRejectDuplicates', undefined, undefined, undefined],
       ['autoSupplierQueries', undefined, undefined, undefined],
       ['autoRecheck', undefined, undefined, undefined],
@@ -61,6 +63,8 @@ test('three settings with their limits and the delivery-slip switch; the documen
     autoSupplierQueries: false,
     autoRecheck: false,
     autoRejectUnmatched: false,
+    autoScheduleMaxAmount: 5000,
+    slipRecorderRoles: ['admin'],
   });
   const doc = await PolicySettings.findById('policy').lean();
   assert.deepEqual([doc.matchThreshold, doc.priceTolerancePct, doc.confidenceFloor, doc.version], [99, 2, 99, 1]);
@@ -121,6 +125,8 @@ test('a new threshold applies to invoices processed after the save, not to exist
     autoSupplierQueries: false,
     autoRecheck: false,
     autoRejectUnmatched: false,
+    autoScheduleMaxAmount: 5000,
+    slipRecorderRoles: ['admin'],
     version: 1,
   });
 
@@ -160,6 +166,8 @@ test('a new threshold applies to invoices processed after the save, not to exist
     autoSupplierQueries: false,
     autoRecheck: false,
     autoRejectUnmatched: false,
+    autoScheduleMaxAmount: 5000,
+    slipRecorderRoles: ['admin'],
     version: 2,
   });
 

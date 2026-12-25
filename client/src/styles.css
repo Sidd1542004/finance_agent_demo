@@ -3705,3 +3705,16 @@ label.browse-filters {
   font-size: 16px;
   color: var(--ink);
 }
+
+/* Settings: a choice of roles (slipRecorderRoles). */
+fieldset.policy-row {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.policy-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 16px 4px 0;
+}

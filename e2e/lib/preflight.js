@@ -131,6 +131,8 @@ export default async function preflight() {
   const switches = AUTOMATION_KEYS.map(value);
   process.env.REHEARSAL_AUTOMATION = switches.every((v) => v === true) ? 'on' : switches.every((v) => v !== true) ? 'off' : 'mixed';
   const floor = Number(value('confidenceFloor'));
+  if (Number.isFinite(Number(value('autoScheduleMaxAmount')))) process.env.REHEARSAL_AUTO_LIMIT = String(value('autoScheduleMaxAmount'));
+  if (Array.isArray(value('slipRecorderRoles'))) process.env.REHEARSAL_SLIP_ROLES = value('slipRecorderRoles').join(',');
   process.env.REHEARSAL_TRUSTED = process.env.REHEARSAL_AI === 'on' || (Number.isFinite(floor) && floor <= 90) ? 'yes' : 'no';
   if (process.env.REHEARSAL_AUTOMATION === 'mixed')
     refuse("some of the agent's automations are on and some off (Settings). Turn them all on or all off: the rehearsal expects one or the other.");

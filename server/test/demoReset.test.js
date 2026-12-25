@@ -277,7 +277,7 @@ test('the reset scope is the documented demo data; users, sessions, settings (in
     'SupplierHint',
     'VendorQuery',
   ]);
-  assert.deepEqual(names(REFERENCE_MODELS), ['BeneficiaryChange', 'GoodsReceipt', 'PurchaseOrder', 'Vendor']);
+  assert.deepEqual(names(REFERENCE_MODELS), ['BeneficiaryChange', 'GoodsReceipt', 'GoodsReceiptFile', 'PurchaseOrder', 'Vendor']);
   const touched = new Set([...names(DEMO_DATA_MODELS), ...names(REFERENCE_MODELS)]);
   const KEPT = ['User', 'Session', 'AuditEvent', 'Setting', 'PolicySettings', 'SimBankScenario', 'IngestionSource'];
   for (const kept of KEPT) assert.ok(!touched.has(kept), `${kept} is kept`);

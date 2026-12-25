@@ -8,7 +8,7 @@ import { decideOptions, isConflict } from './review.js';
 import { statusSentence } from './plain.js';
 import { STATUS_FILTERS, filterInvoices, pageActions, askPresets } from './browse.js';
 import { AskPanel } from './AskPanel.jsx';
-import { canRecordSlip, slipLines, slipBody, slipResultText } from './agentDone.js';
+import { canRecordSlip, slipLines, slipBody, slipResultText, slipFileProblem, SLIP_ACCEPT } from './agentDone.js';
 
 // The invoices page (reviewers, approvers, payers): the person's queue, then every
 // invoice they may see, searchable by number or supplier and filtered by status.
@@ -287,11 +287,13 @@ function RecordSlip({ detail, onDone, onError }) {
   const [receivedOn, setReceivedOn] = useState(new Date().toISOString().slice(0, 10));
   const [qty, setQty] = useState(() => Object.fromEntries(lines.map((l) => [l.sku, String(l.ordered)])));
   const [busy, setBusy] = useState(false);
+  const [file, setFile] = useState(null);
   const body = slipBody(poNumber, receivedOn, qty);
+  const fileProblem = slipFileProblem(file);
   const save = async () => {
     setBusy(true);
     try {
-      const result = await api.recordGoodsReceipt(body);
+      const result = await api.recordGoodsReceipt(body, file);
       setOpen(false);
       await onDone(slipResultText(result));
     } catch (err) {
@@ -303,7 +305,9 @@ function RecordSlip({ detail, onDone, onError }) {
   return (
     <section className="cc-card cc-side" aria-labelledby="inv-slip">
       <h2 id="inv-slip">Delivery slip arrived?</h2>
-      <p className="cc-muted">No delivery slip is recorded for {poNumber}, so the agent could not confirm the goods arrived. Record it and the agent checks this invoice again.</p>
+      <p className="cc-muted">
+        No delivery slip is recorded for {poNumber}, so the agent could not confirm the goods arrived. Record it, with the slip attached, and the agent checks this invoice again.
+      </p>
       {!open ? (
         <button type="button" className="cc-btn" onClick={() => setOpen(true)}>
           Record the delivery slip
@@ -313,6 +317,15 @@ function RecordSlip({ detail, onDone, onError }) {
           <label>
             <span className="field-label">Received on</span>
             <input type="date" value={receivedOn} max={new Date().toISOString().slice(0, 10)} onChange={(ev) => setReceivedOn(ev.target.value)} />
+          </label>
+          <label>
+            <span className="field-label">The delivery slip (PDF, JPG or PNG, required)</span>
+            <input type="file" accept={SLIP_ACCEPT} aria-label="Delivery slip file" onChange={(ev) => setFile(ev.target.files?.[0] || null)} />
+            {file && fileProblem ? (
+              <span className="form-hint" role="alert">
+                {fileProblem}
+              </span>
+            ) : null}
           </label>
           {lines.map((l) => (
             <label key={l.sku}>
@@ -326,7 +339,7 @@ function RecordSlip({ detail, onDone, onError }) {
             <button type="button" className="cc-btn" onClick={() => setOpen(false)} disabled={busy}>
               Back
             </button>
-            <button type="button" className="cc-btn cc-btn-primary" onClick={save} disabled={busy || !body.lines.length || !receivedOn}>
+            <button type="button" className="cc-btn cc-btn-primary" onClick={save} disabled={busy || !body.lines.length || !receivedOn || Boolean(fileProblem)}>
               {busy ? 'Recording…' : 'Record it'}
             </button>
           </div>

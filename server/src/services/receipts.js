@@ -4,15 +4,22 @@
 // only came from the sample data; on a real system they come from the
 // accounting system, and this is where it (or a person) records them.
 //
-//   recordGoodsReceipt   reviewers and administrators: the quantities received on an
-//                        existing purchase order, per item code on that order
+//   recordGoodsReceipt   the roles in Settings (slipRecorderRoles; administrators by
+//                        default, and always): the quantities received on an existing
+//                        purchase order, per item code on that order, with the slip itself
+//                        attached (PDF, JPG or PNG). The invoice shows who recorded it, when,
+//                        and the file.
 //   recordPurchaseOrder  administrators only: a new purchase order for a known supplier
 //                        (it decides what can be paid, so it is not a reviewer's to add)
 //
 // Neither approves anything: a re-checked invoice whose checks all pass becomes Ready to
 // approve, and an approver still approves it. Both are in the audit trail.
 
-import { PurchaseOrder, GoodsReceipt, Vendor } from '../models/index.js';
+import { createHash } from 'node:crypto';
+import { PurchaseOrder, GoodsReceipt, GoodsReceiptFile, Vendor } from '../models/index.js';
+import { config } from '../config.js';
+import { maySlipRecord } from './policySettings.js';
+import { sniffContentType, MAX_DOCUMENT_BYTES } from './invoiceDocuments.js';
 import { normaliseAbn } from '../agent/finance/rules.js';
 import { skuKey } from '../agent/finance/matching.js';
 import { HttpError, recordAudit } from './runs.js';
@@ -26,9 +33,46 @@ const text = (v, max) =>
     .slice(0, max);
 const qtyOk = (n) => Number.isFinite(n) && n > 0 && n <= 1e6;
 
-/** POST /api/goods-receipts: { poNumber, receivedOn, lines: [{ sku, qty }] }. Returns the receipt and what was re-checked. */
-export async function recordGoodsReceipt(body = {}, actor) {
-  requireActor(actor, 'reviewer');
+export const SLIP_TYPES = ['application/pdf', 'image/png', 'image/jpeg'];
+
+/** The attached slip as { data, contentType, filename, size, sha256 }, or an HttpError: PDF, PNG or JPEG by its bytes, at most 4 MB. */
+function slipFile(file) {
+  const data = file?.buffer;
+  if (!data?.length) throw new HttpError(400, 'Attach the delivery slip (a PDF, JPG or PNG of it).');
+  if (data.length > MAX_DOCUMENT_BYTES) throw new HttpError(400, 'The delivery slip file is larger than 4 MB.');
+  const contentType = sniffContentType(data);
+  if (!SLIP_TYPES.includes(contentType)) throw new HttpError(400, 'The delivery slip must be a PDF, JPG or PNG file.');
+  const ext = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }[contentType];
+  const filename =
+    String(file.originalname || '')
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim()
+      .slice(0, 200) || `delivery-slip.${ext}`;
+  return { data, contentType, filename, size: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+}
+
+/** Lines from a JSON body (an array) or a multipart form (a JSON string). */
+const linesOf = (lines) => {
+  if (Array.isArray(lines)) return lines;
+  if (typeof lines !== 'string') return [];
+  try {
+    const parsed = JSON.parse(lines);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    throw new HttpError(400, 'Send the lines as a list of { sku, qty }.');
+  }
+};
+
+/**
+ * POST /api/goods-receipts (multipart): file (the slip), poNumber, receivedOn, lines [{ sku, qty }].
+ * Returns the receipt and what was re-checked.
+ */
+export async function recordGoodsReceipt(body = {}, actor, { file = null } = {}) {
+  requireActor(actor);
+  if (!maySlipRecord(actor)) {
+    const who = (config.policy.slipRecorderRoles || ['admin']).join(' or ');
+    throw new HttpError(403, `Recording a delivery slip needs the ${who} role (Settings).`);
+  }
   const poNumber = text(body.poNumber, 40).toUpperCase();
   const po = poNumber ? await PurchaseOrder.findOne({ poNumber }).lean() : null;
   if (!po) throw new HttpError(400, poNumber ? `Purchase order ${poNumber} does not exist.` : 'Choose the purchase order the delivery was for.');
@@ -37,7 +81,7 @@ export async function recordGoodsReceipt(body = {}, actor) {
   if (receivedOn > new Date().toISOString().slice(0, 10)) throw new HttpError(400, 'The delivery date cannot be in the future.');
   const onPo = new Map(po.lines.map((l) => [skuKey(l.sku), l]));
   const lines = [];
-  for (const raw of Array.isArray(body.lines) ? body.lines.slice(0, 100) : []) {
+  for (const raw of linesOf(body.lines).slice(0, 100)) {
     const qty = Number(raw?.qty);
     if (raw?.qty === '' || raw?.qty === null || raw?.qty === undefined || qty === 0) continue; // nothing received of this item
     const line = onPo.get(skuKey(raw?.sku));
@@ -46,17 +90,30 @@ export async function recordGoodsReceipt(body = {}, actor) {
     lines.push({ sku: line.sku, qty });
   }
   if (!lines.length) throw new HttpError(400, 'Enter the quantity received of at least one item.');
-  const receipt = (await GoodsReceipt.create({ poNumber, receivedOn, lines })).toObject();
+  const slip = slipFile(file);
+  const recordedBy = { id: String(actor.id), name: actor.name };
+  const recordedAt = new Date();
+  const meta = { filename: slip.filename, contentType: slip.contentType, size: slip.size, sha256: slip.sha256 };
+  const receipt = (await GoodsReceipt.create({ poNumber, receivedOn, lines, source: 'app', recordedBy, recordedAt, file: meta })).toObject();
+  try {
+    await GoodsReceiptFile.create({ receiptId: receipt._id, ...meta, data: slip.data });
+  } catch (err) {
+    await GoodsReceipt.deleteOne({ _id: receipt._id }); // no receipt without its slip
+    throw err;
+  }
   await recordAudit({
     subjectKind: 'system',
     subjectId: `goods-receipt:${receipt._id}`,
     actor: actor.name,
     actorId: actor.id,
     action: 'goods_receipt_recorded',
-    detail: `Delivery slip for ${poNumber} received ${receivedOn}: ${lines.map((l) => `${l.qty} x ${l.sku}`).join(', ')}.`,
+    detail: `Delivery slip for ${poNumber} received ${receivedOn}: ${lines.map((l) => `${l.qty} x ${l.sku}`).join(', ')}. Slip attached: ${slip.filename} (${slip.contentType}, ${slip.size} bytes).`,
   });
   const rechecked = await recheckFor(poNumber, 'A delivery slip');
-  return { receipt: { id: String(receipt._id), poNumber, receivedOn, lines }, rechecked };
+  return {
+    receipt: { id: String(receipt._id), poNumber, receivedOn, lines, recordedBy, recordedAt, file: { filename: meta.filename, contentType: meta.contentType, size: meta.size } },
+    rechecked,
+  };
 }
 
 /** POST /api/purchase-orders: { poNumber, vendorAbn, raisedOn, lines: [{ sku, description, qty, unitPrice, kind }] }. Administrators. */

@@ -84,7 +84,15 @@ export const api = {
   myTasks: () => request('/my-tasks'),
   invoiceState: (id) => request(`/invoices/${id}/state`),
   // A delivery slip that arrived (reviewers): { poNumber, receivedOn, lines: [{ sku, qty }] }. The agent checks the waiting invoices again.
-  recordGoodsReceipt: (body) => request('/goods-receipts', json(body)),
+  // A delivery slip recorded in the app, with the slip attached (multipart: file + fields; lines as JSON).
+  recordGoodsReceipt: (body, file) => {
+    const form = new FormData();
+    form.append('poNumber', body.poNumber);
+    form.append('receivedOn', body.receivedOn);
+    form.append('lines', JSON.stringify(body.lines || []));
+    if (file) form.append('file', file);
+    return request('/goods-receipts', { method: 'POST', body: form });
+  },
   // Administrators: what the agent did on its own today, the payments it could not schedule, its switches.
   automation: () => request('/automation'),
 

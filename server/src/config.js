@@ -203,6 +203,13 @@ export const config = {
     autoSupplierQueries: process.env.AGENT_AUTOMATION !== 'off',
     autoRecheck: process.env.AGENT_AUTOMATION !== 'off',
     autoRejectUnmatched: process.env.AGENT_AUTOMATION !== 'off',
+    // The agent schedules a payment on its own only up to this amount (AUD); a larger one goes to a payer.
+    autoScheduleMaxAmount: num(process.env.AUTO_SCHEDULE_MAX_AMOUNT, 5000),
+    // Who may record a delivery slip in the app (with the slip attached). Administrators hold every role.
+    slipRecorderRoles: (process.env.SLIP_RECORDER_ROLES || 'admin')
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean),
   },
 
   // Automatic invoice ingestion from a mailbox (see docs/ingestion.md). Off

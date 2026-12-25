@@ -19,7 +19,7 @@ import { createInvoiceActions, PAYMENT_METHODS } from './invoiceActions.js';
 import { createCalendar } from '../agent/finance/businessDays.js';
 import { BANK_METHODS } from '../agent/finance/beneficiary.js';
 import { documentsFor } from './invoiceDocuments.js';
-import { policySnapshot } from './policySettings.js';
+import { policySnapshot, maySlipRecord } from './policySettings.js';
 import { paymentFor, transactionFor, noticeFor } from './bankViews.js';
 
 // When bank payments may run: business days, bank holidays, cut-off, in TIME_ZONE.
@@ -171,6 +171,8 @@ export async function getInvoiceDetail(id, actor = null) {
     bankTransaction: transactionFor(bankTransaction, actor),
     notices: notices.map((n) => noticeFor(n, actor)),
     documents,
+    // Whether this person may record a delivery slip in the app (Settings: slipRecorderRoles).
+    mayRecordSlip: maySlipRecord(actor),
   };
 }
 

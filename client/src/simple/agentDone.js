@@ -5,7 +5,6 @@
 // invoice again. Nothing here decides anything. createElement, so the tests run in Node.
 
 import React from 'react';
-import { hasRole } from '../format.js';
 import { routeSearch } from './route.js';
 
 const h = React.createElement;
@@ -66,7 +65,7 @@ export function AgentDone({ invoice }) {
   );
 }
 
-// ---------- recording a delivery slip (reviewers) ----------
+// ---------- recording a delivery slip (the roles in Settings: slipRecorderRoles) ----------
 
 /**
  * The purchase order lines a delivery slip can be recorded for, when this invoice waits for
@@ -79,7 +78,21 @@ export function slipLines(detail) {
   if (!waiting || !detail?.po?.lines) return [];
   return detail.po.lines.filter((l) => l.kind !== 'service').map((l) => ({ sku: l.sku, description: l.description || l.sku, ordered: l.qty }));
 }
-export const canRecordSlip = (detail, user) => hasRole(user, 'reviewer') && slipLines(detail).length > 0;
+// The server says whether this person may (Settings: slipRecorderRoles, administrators by default).
+export const canRecordSlip = (detail, user) => Boolean(user) && detail?.mayRecordSlip === true && slipLines(detail).length > 0;
+
+/** The slip file types accepted, for the file input. */
+export const SLIP_ACCEPT = 'application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg';
+const SLIP_TYPES = ['application/pdf', 'image/png', 'image/jpeg'];
+
+/** Why this file can't be the slip, or null. The server checks the bytes again. `file`: { name, type, size }. */
+export function slipFileProblem(file) {
+  if (!file) return 'Attach the delivery slip (a PDF, JPG or PNG of it).';
+  const byName = /\.(pdf|png|jpe?g)$/i.test(file.name || '');
+  if (!SLIP_TYPES.includes(file.type) && !byName) return 'The delivery slip must be a PDF, JPG or PNG file.';
+  if (file.size > 4 * 1024 * 1024) return 'The delivery slip file is larger than 4 MB.';
+  return null;
+}
 
 /** The request body from the form: only the lines with a quantity. */
 export function slipBody(poNumber, receivedOn, qty = {}) {

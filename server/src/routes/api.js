@@ -264,10 +264,12 @@ api.post(
 // Recording one makes the agent check the invoices waiting for it again (autoRecheck).
 api.post(
   '/goods-receipts',
-  requireRole('reviewer'),
   work,
+  // Multipart: the slip as `file`, with poNumber, receivedOn and lines (JSON). Who may record one is a
+  // setting (slipRecorderRoles), checked by the service before the file is looked at.
+  upload.single('file'),
   wrap(async (req, res) => {
-    res.status(201).json(await recordGoodsReceipt(req.body || {}, actorOf(req)));
+    res.status(201).json(await recordGoodsReceipt(req.body || {}, actorOf(req), { file: req.file || null }));
   }),
 );
 api.post(

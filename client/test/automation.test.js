@@ -8,7 +8,10 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import { Dashboard, decisionGroups, agentTodayRows } from '../src/simple/dashboard.js';
-import { AgentDone, agentDoneItems, scheduleProblemText, slipLines, canRecordSlip, slipBody, slipResultText } from '../src/simple/agentDone.js';
+import { AgentDone, agentDoneItems, scheduleProblemText, slipLines, canRecordSlip, slipBody, slipResultText, slipFileProblem } from '../src/simple/agentDone.js';
+import { documentButtons, recordedSlipText } from '../src/documentView.js';
+import { paymentWarnings } from '../src/simple/flows.js';
+import { formatValue, valueProblem, changedValues, toggleRole, isAmount, isRoles } from '../src/policyForm.js';
 
 const render = (el, props) => ReactDOMServer.renderToStaticMarkup(React.createElement(el, props));
 const people = {
@@ -150,7 +153,7 @@ test('why the agent could not schedule the payment shows while the invoice is st
   assert.equal(scheduleProblemText({ status: 'approved', automation: null }), null);
 });
 
-test('the delivery slip form: offered to reviewers when goods wait for a slip; only lines with a quantity are sent', () => {
+test('the delivery slip form: offered only to the roles the server allows (Settings) when goods wait for a slip; only lines with a quantity are sent', () => {
   const detail = {
     invoice: { checks: [{ id: 'quantity_match', status: 'unverified', blocking: true }] },
     po: {
@@ -162,11 +165,18 @@ test('the delivery slip form: offered to reviewers when goods wait for a slip; o
     },
   };
   assert.deepEqual(slipLines(detail), [{ sku: 'WBD-1200-900', description: 'Whiteboard 1200x900', ordered: 10 }]);
-  assert.equal(canRecordSlip(detail, people.reviewer), true);
-  assert.equal(canRecordSlip(detail, people.admin), true);
-  assert.equal(canRecordSlip(detail, people.approver), false);
-  assert.equal(canRecordSlip(detail, people.payer), false);
-  assert.equal(canRecordSlip({ ...detail, invoice: { checks: [{ id: 'quantity_match', status: 'pass' }] } }, people.reviewer), false, 'a slip is already recorded');
+  // The server decides who may (slipRecorderRoles, administrators by default) and says so per person.
+  for (const who of Object.values(people)) {
+    assert.equal(canRecordSlip({ ...detail, mayRecordSlip: true }, who), true, who.name);
+    assert.equal(canRecordSlip({ ...detail, mayRecordSlip: false }, who), false, who.name);
+    assert.equal(canRecordSlip(detail, who), false, `${who.name}: not said, not shown`);
+  }
+  assert.equal(canRecordSlip({ ...detail, mayRecordSlip: true }, null), false);
+  assert.equal(
+    canRecordSlip({ ...detail, mayRecordSlip: true, invoice: { checks: [{ id: 'quantity_match', status: 'pass' }] } }, people.admin),
+    false,
+    'a slip is already recorded',
+  );
   assert.deepEqual(slipBody('PO-2046', '2026-12-24', { 'WBD-1200-900': '10', OTHER: '', ZERO: '0' }), {
     poNumber: 'PO-2046',
     receivedOn: '2026-12-24',
@@ -182,4 +192,56 @@ test('the delivery slip form: offered to reviewers when goods wait for a slip; o
     'Delivery slip recorded, and the agent checked the waiting invoices again. Ready to approve now: HOS-10560. Still needs a person: HOS-9.',
   );
   assert.match(slipResultText({ rechecked: [] }), /process the invoice again/);
+});
+
+test('the delivery slip file: PDF, JPG or PNG, at most 4 MB, and required', () => {
+  assert.match(slipFileProblem(null), /Attach the delivery slip/);
+  assert.equal(slipFileProblem({ name: 'slip.pdf', type: 'application/pdf', size: 1000 }), null);
+  assert.equal(slipFileProblem({ name: 'photo.JPG', type: '', size: 1000 }), null, 'by its name when the browser gives no type');
+  assert.equal(slipFileProblem({ name: 'scan.png', type: 'image/png', size: 1000 }), null);
+  assert.match(slipFileProblem({ name: 'slip.docx', type: 'application/msword', size: 1000 }), /PDF, JPG or PNG/);
+  assert.match(slipFileProblem({ name: 'slip.pdf', type: 'application/pdf', size: 5 * 1024 * 1024 }), /larger than 4 MB/);
+});
+
+test('a slip recorded in the app reads "Delivery slip recorded by <name>, <date>" with its file; an imported one does not', () => {
+  const recorded = {
+    kind: 'delivery_slip',
+    label: 'Delivery slip',
+    available: true,
+    source: 'recorded',
+    recordedBy: 'Ada Admin',
+    recordedAt: '2026-12-25T03:00:00.000Z',
+    filename: 'slip.pdf',
+  };
+  assert.equal(recordedSlipText(recorded), 'Delivery slip recorded by Ada Admin, 25 Dec 2026 (slip.pdf).');
+  const [b] = documentButtons([recorded]);
+  assert.deepEqual(
+    { enabled: b.enabled, sentence: b.sentence, note: b.note },
+    { enabled: true, sentence: true, note: 'Delivery slip recorded by Ada Admin, 25 Dec 2026 (slip.pdf).' },
+  );
+  const [g] = documentButtons([{ kind: 'delivery_slip', label: 'Delivery slip', available: true, source: 'generated' }]);
+  assert.deepEqual({ note: g.note, sentence: g.sentence }, { note: null, sentence: false });
+});
+
+test('the payment run says why the agent left an invoice for the payer (above the automatic payment limit)', () => {
+  const supplier = { name: 'Bluegum', state: 'verified', beneficiary: { verifiedAt: '2020-01-01' } };
+  const w = paymentWarnings({ supplier, agentReason: 'Above the automatic payment limit (AUD 5,000.00).' });
+  assert.deepEqual(w, [{ id: 'agent_left', text: 'Not scheduled by the agent: Above the automatic payment limit (AUD 5,000.00).', tone: 'check' }]);
+  assert.deepEqual(paymentWarnings({ supplier }), []);
+});
+
+test('Settings: the payment limit is an AUD amount; the slip recorders are a choice of roles', () => {
+  const limit = { key: 'autoScheduleMaxAmount', type: 'amount', unit: 'AUD', label: 'Largest payment', min: 0, max: 1000000, step: 0.01 };
+  const roles = { key: 'slipRecorderRoles', type: 'roles', label: 'Who may record', options: ['reviewer', 'approver', 'payer', 'admin'] };
+  assert.ok(isAmount(limit) && isRoles(roles));
+  assert.equal(formatValue(limit, 5000), 'AUD 5,000');
+  assert.match(valueProblem(limit, -1), /between AUD 0 and AUD 1,000,000/);
+  assert.equal(valueProblem(limit, 5000), null);
+  assert.equal(formatValue(roles, ['reviewer', 'admin']), 'reviewer, admin');
+  assert.match(valueProblem(roles, []), /at least one role/);
+  assert.deepEqual(toggleRole(roles, ['admin'], 'reviewer', true), ['reviewer', 'admin'], 'in the server’s order');
+  assert.deepEqual(toggleRole(roles, ['reviewer', 'admin'], 'reviewer', false), ['admin']);
+  // A role list is compared by its contents, not as the same array.
+  assert.deepEqual(changedValues([{ ...roles, value: ['admin'] }], { slipRecorderRoles: ['admin'] }), {});
+  assert.deepEqual(changedValues([{ ...roles, value: ['admin'] }], { slipRecorderRoles: ['reviewer', 'admin'] }), { slipRecorderRoles: ['reviewer', 'admin'] });
 });

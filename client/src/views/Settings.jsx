@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { when } from '../format.js';
 import { useBusy } from '../shared.jsx';
-import { toDisplay, fromDisplay, displayRange, formatValue, valueProblem, changedValues, isSwitch } from '../policyForm.js';
+import { toDisplay, fromDisplay, displayRange, formatValue, valueProblem, changedValues, isSwitch, isAmount, isRoles, toggleRole } from '../policyForm.js';
 
 // Administrators: the agent's policy, as three sliders and its switches (the delivery slip
 // rule and the agent's five automations, under their own heading). The server sends the
@@ -60,7 +60,7 @@ export default function SettingsView({ onError, onNotice, onHealthChange }) {
           </p>
           {settings.map((s, i) => {
             const id = `policy-${s.key}`;
-            const moved = draft[s.key] !== s.value;
+            const moved = JSON.stringify(draft[s.key]) !== JSON.stringify(s.value);
             // The agent's automations, under their own heading (the first one starts it).
             const heading =
               s.group === 'automation' && settings[i - 1]?.group !== 'automation' ? (
@@ -95,6 +95,57 @@ export default function SettingsView({ onError, onNotice, onHealthChange }) {
                   </div>
                   <p className="hint" id={`${id}-help`}>
                     {s.help} Default: {formatValue(s, s.default)}.
+                  </p>
+                </div>,
+              ];
+            if (isRoles(s))
+              return (
+                <fieldset className="policy-row" key={s.key} aria-describedby={`${id}-help`}>
+                  <div className="policy-head">
+                    <legend className="field-label">{s.label}</legend>
+                    <output className={`policy-value${moved ? ' policy-moved' : ''}`}>{formatValue(s, draft[s.key])}</output>
+                  </div>
+                  {(s.options || []).map((role) => (
+                    <label key={role} className="policy-role">
+                      <input
+                        type="checkbox"
+                        checked={(draft[s.key] || []).includes(role)}
+                        disabled={working}
+                        onChange={(e) => setDraft((d) => ({ ...d, [s.key]: toggleRole(s, d[s.key], role, e.target.checked) }))}
+                      />{' '}
+                      {role}
+                    </label>
+                  ))}
+                  <p className="hint" id={`${id}-help`}>
+                    {s.help} Default: {formatValue(s, s.default)}.
+                  </p>
+                </fieldset>
+              );
+            if (isAmount(s))
+              return [
+                heading,
+                <div className="policy-row" key={s.key}>
+                  <div className="policy-head">
+                    <label className="field-label" htmlFor={id}>
+                      {s.label} ({s.unit || 'AUD'})
+                    </label>
+                    <output htmlFor={id} className={`policy-value${moved ? ' policy-moved' : ''}`}>
+                      {formatValue(s, draft[s.key])}
+                    </output>
+                  </div>
+                  <input
+                    id={id}
+                    type="number"
+                    min={s.min}
+                    max={s.max}
+                    step={s.step}
+                    value={draft[s.key] ?? ''}
+                    disabled={working}
+                    aria-describedby={`${id}-help`}
+                    onChange={(e) => setDraft((d) => ({ ...d, [s.key]: e.target.value === '' ? null : Number(e.target.value) }))}
+                  />
+                  <p className="hint" id={`${id}-help`}>
+                    {s.help} Allowed: {formatValue(s, s.min)} to {formatValue(s, s.max)}. Default: {formatValue(s, s.default)}.
                   </p>
                 </div>,
               ];

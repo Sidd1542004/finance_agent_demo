@@ -113,9 +113,14 @@ business days; then it comes back to a person." The steps below are the review *
 5. Open BG-2026-0951 from **Invoices** and click **History**: "The note and her name are in the
    invoice's history."
 
-6. Open **HOS-10560** from **Invoices** ("no delivery slip yet"). On the right, **Delivery slip
-   arrived? → Record the delivery slip → Record it**. "Ready to approve now: HOS-10560. The agent
-   checked it again as soon as the slip was in; it never approves anything itself."
+6. Open **HOS-10560** from **Invoices** ("no delivery slip yet"). Rita has no **Record the
+   delivery slip**: by default only administrators record slips (**Settings → Who may record a
+   delivery slip in the app**). In Ada's window: **Invoices → HOS-10560 → Delivery slip arrived?
+   → Record the delivery slip**, attach the slip (a PDF, JPG or PNG; it can't be recorded
+   without one) **→ Record it**. "Ready to approve now: HOS-10560. The agent checked it again as
+   soon as the slip was in; it never approves anything itself." Priya's review of it shows
+   "Delivery slip recorded by Ada Admin, <date>", and **Delivery slip** opens the file Ada
+   attached.
 
 **Say, if asked why the approver doesn't do this:** holding is a reviewer action in this
 system's roles. The approver decides; the reviewer parks invoices that need more information.
@@ -128,9 +133,12 @@ system's roles. The approver decides; the reviewer parks invoices that need more
 2. Click **Review** on the BG-2026-0914 row. "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
 3. Click **Decide**. "Priya only gets Approve and Reject: the decisions an approver makes."
 4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
-5. "Done: approved." The agent tries to schedule the payment straight away, but Bluegum has no
-   verified bank details: Ada's dashboard lists it under **Payments the agent couldn't schedule**,
-   with that reason. "The agent never changes bank details, and never pays without them."
+5. "Done: approved." BG-2026-0914 is AUD 18,029, above the agent's automatic payment limit
+   (**Settings → Largest payment the agent schedules on its own**, AUD 5,000 by default), so the
+   agent leaves it for Sam: it is in his **Payments to schedule**, with "Not scheduled by the
+   agent: Above the automatic payment limit". "Large payments always get a payer's eye." (With a
+   higher limit, the agent would try and stop at Bluegum's unverified bank details instead, and
+   list it under **Payments the agent couldn't schedule** for Ada.)
 
 ### 10:15 to 11:15: bank details, then the payment run (Ada's, Priya's and Sam's windows)
 

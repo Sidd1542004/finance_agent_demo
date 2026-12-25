@@ -25,8 +25,10 @@ export function dueList(items = [], today) {
  * What to check before paying one invoice: [{ id, text, tone }]. Problems are never hidden:
  * every warning that applies is listed. supplier: from GET /api/suppliers (null: not on file).
  */
-export function paymentWarnings({ supplier, openQuery = false, now = Date.now() }) {
+export function paymentWarnings({ supplier, openQuery = false, now = Date.now(), agentReason = null }) {
   const out = [];
+  // Why the agent left this one for a payer (e.g. above the automatic payment limit).
+  if (agentReason) out.push({ id: 'agent_left', text: `Not scheduled by the agent: ${agentReason}`, tone: 'check' });
   if (!supplier) out.push({ id: 'no_supplier', text: 'The supplier is not on file, so there are no verified bank details to pay.', tone: 'bad' });
   else if (supplier.state === 'change_pending')
     out.push({ id: 'change_pending', text: `A change to ${supplier.name}'s bank details is waiting for approval: bank payments are blocked until it is decided.`, tone: 'bad' });

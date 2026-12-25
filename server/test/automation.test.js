@@ -39,7 +39,8 @@ async function automate(on = {}) {
   const current = ok(await admin.get('/api/settings/policy'));
   // Pasted text is read at 90% confidence by the rules reader (the samples' own path reads at 100%):
   // the floor is set below that, so the tests' invoices land where the samples do.
-  const wanted = { ...ALL_OFF, confidenceFloor: 85, ...on };
+  // The payment limit is set out of the way, except in the tests of the limit itself.
+  const wanted = { ...ALL_OFF, confidenceFloor: 85, autoScheduleMaxAmount: 1000000, ...on };
   const changed = Object.fromEntries(Object.entries(wanted).filter(([k, v]) => current.fields.find((f) => f.key === k)?.value !== v));
   if (!Object.keys(changed).length) return;
   ok(await admin.put('/api/settings/policy', { ...changed, expectedVersion: current.version, reason: 'Testing the agent’s automations.' }));
@@ -66,6 +67,18 @@ const onlyQueryFor = (invoiceId) => SupplierDispute.updateMany({ invoiceId: { $n
 const fresh = async (id) => ok(await admin.get(`/api/invoices/${id}`));
 const doneKinds = (detail) => (detail.invoice.automation?.done || []).map((d) => d.kind);
 const agentAudit = (id) => AuditEvent.find({ subjectId: String(id), actorId: 'system:agent' }).lean();
+// A small PDF, as the slip a person attaches when recording a delivery.
+const SLIP_PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
+/** POST /api/goods-receipts as a form, as the app sends it: the fields, and the slip unless `file` is null. */
+async function recordSlip(c, body, file = { buffer: SLIP_PDF, name: 'slip.pdf', type: 'application/pdf' }) {
+  const form = new FormData();
+  form.append('poNumber', body.poNumber);
+  form.append('receivedOn', body.receivedOn);
+  form.append('lines', JSON.stringify(body.lines));
+  if (file) form.append('file', new Blob([file.buffer], { type: file.type }), file.name);
+  const res = await fetch(`${t.base}/api/goods-receipts`, { method: 'POST', headers: { cookie: c.cookie, 'X-FOA-Request': '1' }, body: form });
+  return { status: res.status, data: await res.json() };
+}
 
 test('the agent’s account can reject, hold, process again and schedule a payment, and never approve, clear, reopen or reverse', async () => {
   await automate();
@@ -80,7 +93,7 @@ test('the agent’s account can reject, hold, process again and schedule a payme
 
 test('settings: the five switches are listed, on by default, and only an administrator changes them (audited)', async () => {
   const settings = ok(await reviewer.get('/api/settings/policy'));
-  const auto = settings.fields.filter((f) => f.group === 'automation');
+  const auto = settings.fields.filter((f) => f.group === 'automation' && f.type === 'switch');
   assert.deepEqual(
     auto.map((f) => f.key),
     ['autoSchedulePayments', 'autoRejectDuplicates', 'autoSupplierQueries', 'autoRecheck', 'autoRejectUnmatched'],
@@ -170,6 +183,54 @@ test('rule 1 off: an approval leaves the invoice Approved for a payer, as before
   assert.equal(d.invoice.status, 'approved');
   assert.equal(await Payment.countDocuments({ invoiceId: id }), 0);
   assert.deepEqual(doneKinds(d), []);
+});
+
+test('rule 1 limit: at or below the automatic payment limit the agent schedules it; above it, it is left for a payer with the reason', async () => {
+  const clean = 1402.5; // the clean sample: AUD 1,275.00 + GST
+  const approve = async () => {
+    await freePo('PO-2041');
+    const { id } = await submit('clean');
+    ok(await approver.post(`/api/invoices/${id}/actions/approve`, { note: 'Checked.' }));
+    return fresh(id);
+  };
+  // Below the limit.
+  await automate({ autoSchedulePayments: true, autoScheduleMaxAmount: 5000 });
+  assert.equal((await approve()).invoice.status, 'payment_pending', 'below: scheduled');
+  // Equal to the limit: still scheduled.
+  await automate({ autoSchedulePayments: true, autoScheduleMaxAmount: clean });
+  const equal = await approve();
+  assert.equal(equal.invoice.status, 'payment_pending', 'equal: scheduled');
+  assert.ok(doneKinds(equal).includes('scheduled'));
+  // Above it: approved, no payment, the reason on the invoice, in the payer's run, not on the administrators' problem list.
+  await automate({ autoSchedulePayments: true, autoScheduleMaxAmount: 1402.49 });
+  const above = await approve();
+  const id = above.invoice._id;
+  assert.equal(above.invoice.status, 'approved', 'above: left for a payer');
+  assert.equal(await Payment.countDocuments({ invoiceId: id }), 0);
+  assert.equal(above.invoice.automation.scheduleProblem.code, 'above_limit');
+  assert.match(above.invoice.automation.scheduleProblem.reason, /^Above the automatic payment limit \(AUD 1,402\.49\)\.$/);
+  assert.ok(doneKinds(above).includes('above_limit'));
+  assert.ok(!ok(await admin.get('/api/automation')).unscheduled.some((x) => x.id === id), 'not a problem for administrators');
+  const run = ok(await payer.get('/api/invoices?filter=pay&limit=200')).items;
+  assert.ok(
+    run.some((i) => i._id === id),
+    'in the payer’s Payments to schedule',
+  );
+  assert.ok((await payer.get(`/api/invoices/${id}`)).data.actions.find((a) => a.id === 'schedule_payment').permitted, 'the payer may schedule it');
+});
+
+test('rule 1 limit: the setting is an AUD amount, 5,000 by default, only an administrator changes it, and it must be in range', async () => {
+  const settings = ok(await reviewer.get('/api/settings/policy'));
+  const f = settings.fields.find((x) => x.key === 'autoScheduleMaxAmount');
+  assert.deepEqual({ type: f.type, unit: f.unit, group: f.group, default: f.default }, { type: 'amount', unit: 'AUD', group: 'automation', default: 5000 });
+  assert.equal((await approver.put('/api/settings/policy', { autoScheduleMaxAmount: 100, expectedVersion: settings.version, reason: 'Trying.' })).status, 403);
+  const bad = await admin.put('/api/settings/policy', { autoScheduleMaxAmount: -1, expectedVersion: settings.version, reason: 'Trying.' });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /between AUD 0 and AUD 1,000,000/);
+  assert.equal(automation.aboveLimit(5000, 5000), null, 'equal is not above');
+  assert.equal(automation.aboveLimit(4999.99, 5000), null);
+  assert.equal(automation.aboveLimit(5000.01, 5000).code, 'above_limit');
+  assert.equal(automation.aboveLimit(undefined, 5000).code, 'above_limit', 'no readable amount: a payer decides');
 });
 
 test('rule 2: the same supplier and number, or the same document, is rejected with a link to the original; the original is untouched', async () => {
@@ -358,22 +419,24 @@ test('rule 4: recording the delivery slip re-checks the waiting invoice: Ready t
   const { id } = await submit('no-delivery-slip');
   assert.equal((await fresh(id)).invoice.status, 'needs_review');
   const today = new Date().toISOString().slice(0, 10);
-  assert.equal((await payer.post('/api/goods-receipts', { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] })).status, 403);
-  assert.equal((await reviewer.post('/api/goods-receipts', { poNumber: 'PO-9999', receivedOn: today, lines: [{ sku: 'X', qty: 1 }] })).status, 400);
-  assert.equal((await reviewer.post('/api/goods-receipts', { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'NOT-ON-PO', qty: 1 }] })).status, 400);
-  const r = ok(await reviewer.post('/api/goods-receipts', { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] }), 201);
+  // Only administrators record a slip by default (Settings: slipRecorderRoles); see slipRecording.test.js.
+  assert.equal((await recordSlip(payer, { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] })).status, 403);
+  assert.equal((await recordSlip(reviewer, { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] })).status, 403);
+  assert.equal((await recordSlip(admin, { poNumber: 'PO-9999', receivedOn: today, lines: [{ sku: 'X', qty: 1 }] })).status, 400);
+  assert.equal((await recordSlip(admin, { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'NOT-ON-PO', qty: 1 }] })).status, 400);
+  const r = ok(await recordSlip(admin, { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] }), 201);
   const mine = r.rechecked.find((x) => x.invoiceId === id);
   assert.deepEqual({ from: mine.from, to: mine.to, ready: mine.ready }, { from: 'needs_review', to: 'under_review', ready: true });
   const d = await fresh(id);
   assert.equal(d.invoice.status, 'under_review');
   assert.match(d.invoice.automation.done.find((x) => x.kind === 'released').text, /every check passes now/);
-  assert.ok(await AuditEvent.exists({ action: 'goods_receipt_recorded', actor: 'Rita Reviewer' }));
+  assert.ok(await AuditEvent.exists({ action: 'goods_receipt_recorded', actor: 'Ada Admin' }));
   await GoodsReceipt.deleteMany({ poNumber: 'PO-2046' });
 
   await automate();
   await freePo('PO-2046');
   const { id: still } = await submit('no-delivery-slip');
-  const r2 = ok(await reviewer.post('/api/goods-receipts', { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] }), 201);
+  const r2 = ok(await recordSlip(admin, { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] }), 201);
   assert.deepEqual(r2.rechecked, []);
   assert.equal((await fresh(still)).invoice.status, 'needs_review', 'off: a person processes it again');
   await GoodsReceipt.deleteMany({ poNumber: 'PO-2046' });
@@ -406,7 +469,7 @@ test('rule 4: an invoice a person put on hold is not re-checked by the agent', a
   const { id } = await submit('no-delivery-slip');
   ok(await reviewer.post(`/api/invoices/${id}/actions/hold`, { note: 'Waiting for the warehouse to count them.' }));
   const today = new Date().toISOString().slice(0, 10);
-  const r = ok(await reviewer.post('/api/goods-receipts', { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] }), 201);
+  const r = ok(await recordSlip(admin, { poNumber: 'PO-2046', receivedOn: today, lines: [{ sku: 'WBD-1200-900', qty: 10 }] }), 201);
   assert.ok(!r.rechecked.some((x) => x.invoiceId === id));
   assert.equal((await fresh(id)).invoice.status, 'on_hold');
   await GoodsReceipt.deleteMany({ poNumber: 'PO-2046' });

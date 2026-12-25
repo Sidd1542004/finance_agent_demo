@@ -74,6 +74,8 @@ export const PolicySettings = model(
       autoSupplierQueries: { type: Boolean },
       autoRecheck: { type: Boolean },
       autoRejectUnmatched: { type: Boolean },
+      autoScheduleMaxAmount: { type: Number },
+      slipRecorderRoles: { type: [String], default: undefined },
       version: { type: Number, required: true, default: 1 },
       updatedBy: { id: { type: String, default: null }, name: { type: String, default: null } },
       updatedAt: { type: Date, default: null },
@@ -144,7 +146,30 @@ export const GoodsReceipt = model(
     poNumber: { type: String, required: true, index: true },
     receivedOn: String,
     lines: [{ _id: false, sku: String, qty: Number }],
+    // Recorded in the app by a person (services/receipts.js), with the slip attached; absent for
+    // receipts imported from the accounting system or the sample data.
+    source: { type: String, enum: ['app'], default: undefined },
+    recordedBy: { type: { _id: false, id: String, name: String }, default: undefined },
+    recordedAt: { type: Date, default: undefined },
+    file: { type: { _id: false, filename: String, contentType: String, size: Number, sha256: String }, default: undefined },
   }),
+);
+
+// The delivery slip file attached when a slip is recorded in the app (PDF, PNG or JPEG, at most 4 MB),
+// kept apart so listing receipts never loads the bytes.
+export const GoodsReceiptFile = model(
+  'GoodsReceiptFile',
+  new Schema(
+    {
+      receiptId: { type: Schema.Types.ObjectId, ref: 'GoodsReceipt', required: true, unique: true },
+      filename: String,
+      contentType: { type: String, enum: ['application/pdf', 'image/png', 'image/jpeg'] },
+      size: Number,
+      sha256: String,
+      data: { type: Buffer, required: true },
+    },
+    { timestamps: true },
+  ),
 );
 
 // ----- What the agent works on -----

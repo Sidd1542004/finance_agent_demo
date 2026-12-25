@@ -46,6 +46,16 @@ const DEMO_STATUSES = AUTO
 // Invoices waiting for a decision (the dashboard's rows).
 const ROWS = (DEMO_STATUSES.needs_review || 0) + (DEMO_STATUSES.under_review || 0) + (DEMO_STATUSES.on_hold || 0);
 const FLOW = `automations ${AUTO ? 'on' : 'off'}, readings ${TRUSTED ? 'trusted' : 'not trusted'}`;
+// The largest payment the agent schedules on its own (Settings, AUD) and who may record a delivery slip.
+const LIMIT = Number(process.env.REHEARSAL_AUTO_LIMIT || 5000);
+const SLIP_ROLES = (process.env.REHEARSAL_SLIP_ROLES || 'admin').split(',');
+const BG0914_TOTAL = 18029; // the demo month's BG-2026-0914, AUD
+const BG0914_ABOVE = AUTO && BG0914_TOTAL > LIMIT;
+const SLIP_FILE = {
+  name: 'HOS-10560-delivery-slip.pdf',
+  mimeType: 'application/pdf',
+  buffer: Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'),
+};
 const HOLD_NOTE = "Waiting for the supplier's PO number";
 
 test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
@@ -555,7 +565,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     });
     await step(
       'reviewer',
-      'HOS-10560: Decide has no Approve; record its delivery slip and the agent checks it again',
+      `HOS-10560: Decide has no Approve; ${SLIP_ROLES.includes('reviewer') ? 'Rita records' : 'Rita can’t record its delivery slip (Settings), Ada records'} it with the slip attached; the agent checks it again`,
       async () => {
         await openFromDashboard(rita, 'HOS-10560');
         await rita.getByRole('button', { name: 'Decide' }).click();
@@ -563,10 +573,18 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
         const options = await rita.locator('.review-option strong').allTextContents();
         expect.soft(options.join(' | '), 'the reviewer is offered').not.toMatch(/Approve/);
         await openInvoicePage(rita, 'HOS-10560');
-        const card = rita.locator('section', { has: rita.locator('#inv-slip') });
+        // Who may record a slip is a setting (administrators by default); the form shows only for them.
+        const recorder = SLIP_ROLES.includes('reviewer') ? rita : ada;
+        if (recorder !== rita) {
+          await expect.soft(rita.locator('#inv-slip'), 'no slip form for the reviewer').toHaveCount(0);
+          await openInvoicePage(ada, 'HOS-10560');
+        }
+        const card = recorder.locator('section', { has: recorder.locator('#inv-slip') });
         await card.getByRole('button', { name: 'Record the delivery slip' }).click();
+        await expect(card.getByRole('button', { name: 'Record it' }), 'nothing to record without the slip').toBeDisabled();
+        await card.getByLabel('Delivery slip file').setInputFiles(SLIP_FILE);
         await card.getByRole('button', { name: 'Record it' }).click();
-        const result = rita.getByText(/^Delivery slip recorded/).first();
+        const result = recorder.getByText(/^Delivery slip recorded/).first();
         await expect(result).toBeVisible({ timeout: 60000 });
         const text = await result.innerText();
         if (AUTO && TRUSTED) expect.soft(text, 'the agent’s re-check').toContain('Ready to approve now: HOS-10560');
@@ -575,6 +593,15 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       },
       { slowOk: true },
     );
+    await step('approver', 'HOS-10560: the review shows "Delivery slip recorded by …" with the attached file', async () => {
+      await openInvoicePage(priya, 'HOS-10560');
+      const who = SLIP_ROLES.includes('reviewer') ? 'Rita' : 'Ada';
+      await expect(priya.locator('.documents-notes li[data-kind=delivery_slip]')).toContainText(
+        new RegExp(`^Delivery slip recorded by ${who}.*, \\d{1,2} \\w{3} \\d{4} \\(HOS-10560-delivery-slip\\.pdf\\)\\.$`),
+      );
+      await priya.locator('.documents').getByRole('button', { name: 'Delivery slip' }).click();
+      await expect(priya.locator('.document-view')).toContainText('HOS-10560-delivery-slip.pdf', { timeout: 30000 });
+    });
     await step('reviewer', `put BG-2026-0951 on hold: "${HOLD_NOTE}"`, async () => {
       await openFromDashboard(rita, 'BG-2026-0951');
       await decide(rita, /Put on hold/, HOLD_NOTE);
@@ -688,12 +715,18 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     });
     await step(
       'admin',
-      'dashboard: BG-2026-0914 is under "Payments the agent couldn’t schedule" (no verified bank details)',
+      BG0914_ABOVE
+        ? `BG-2026-0914 (AUD 18,029) is above the automatic payment limit (AUD ${LIMIT.toLocaleString('en-AU')}): left for the payer, not an administrator's problem`
+        : 'dashboard: BG-2026-0914 is under "Payments the agent couldn’t schedule" (no verified bank details)',
       async () => {
         await home(ada);
         const card = ada.locator('.cc-unscheduled');
         await expect(card).toBeVisible();
-        await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toContainText(/bank details/i);
+        if (BG0914_ABOVE) {
+          await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toHaveCount(0);
+          await openInvoicePage(ada, 'BG-2026-0914');
+          await expect(ada.locator('.invoice-page')).toContainText('Above the automatic payment limit');
+        } else await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toContainText(/bank details/i);
       },
       { skip: AUTO ? null : 'Automations off: the agent schedules nothing.' },
     );
@@ -816,6 +849,10 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await atStep(sam, 'Step 2 of 4', 'Check the warnings');
       await expect.soft(sam.locator('.flow-item').first()).toBeVisible();
       await expect.soft(sam.locator('.flow')).toContainText(/Bluegum/);
+      if (BG0914_ABOVE)
+        await expect
+          .soft(sam.locator('.flow-item', { hasText: 'BG-2026-0914' }), 'the payer sees why the agent left it')
+          .toContainText('Not scheduled by the agent: Above the automatic payment limit');
     });
     await step(`payer`, AUTO ? 'payment run: BG-2026-0977 is not in it (the agent scheduled it)' : 'payment run: BG-2026-0977 is offered to the payer', async () => {
       await sam.getByRole('button', { name: 'Choose what to schedule' }).click();

@@ -68,6 +68,7 @@ const SAME_DOCUMENT = ['identical document'];
 export const KIND_LABEL = Object.freeze({
   scheduled: 'Payment scheduled',
   schedule_blocked: 'Payment not scheduled',
+  above_limit: 'Left for a payer',
   duplicate_rejected: 'Rejected as a duplicate',
   supplier_emailed: 'Supplier emailed',
   reminder_sent: 'Reminder sent',
@@ -339,6 +340,17 @@ export async function scheduleProblem(inv, amount) {
   return null;
 }
 
+/**
+ * Over the automatic payment limit (Settings, autoScheduleMaxAmount, AUD): { code, reason } or null.
+ * An amount equal to the limit is still scheduled; one with no readable amount is left for a payer.
+ */
+export function aboveLimit(amount, limit = policy().autoScheduleMaxAmount) {
+  const max = Number.isFinite(limit) ? limit : 5000;
+  const shown = `AUD ${max.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (!Number.isFinite(amount)) return { code: 'above_limit', reason: `Above the automatic payment limit (${shown}): the amount could not be read.` };
+  return amount > max ? { code: 'above_limit', reason: `Above the automatic payment limit (${shown}).` } : null;
+}
+
 /** After a person's approval: schedule the payment by EFT for the next slot, or say why not. */
 export async function afterApproval(id) {
   if (!policy().autoSchedulePayments) return;
@@ -347,6 +359,12 @@ export async function afterApproval(id) {
   if (await Payment.exists({ invoiceId: inv._id, status: { $in: ['queued', 'processing', 'paid'] } })) return;
   await ensureAutomation(id);
   const amount = Number.isFinite(inv.approval?.amount) ? inv.approval.amount : inv.extracted?.total;
+  // The limit is in AUD; another currency is not paid by the simulated bank at all (scheduleProblem says so).
+  const limit = (inv.extracted?.currency || 'AUD') === 'AUD' ? aboveLimit(amount) : null;
+  if (limit)
+    return done(inv, 'above_limit', `Payment not scheduled by the agent. ${limit.reason} It is in the payer’s Payments to schedule.`, {
+      set: { 'automation.scheduleProblem': { ...limit, at: stampIso() } },
+    });
   const problem = await scheduleProblem(inv, amount);
   const blocked = async (p) =>
     done(inv, 'schedule_blocked', `Payment not scheduled. ${p.reason} It is listed under "Payments the agent couldn’t schedule" for a person.`, {
@@ -486,7 +504,8 @@ export async function handledToday(now = new Date()) {
 
 /** "Payments the agent couldn't schedule": approved, no payment, with the agent's reason. */
 export async function unscheduledPayments() {
-  const docs = await Invoice.find({ status: 'approved', 'automation.scheduleProblem': { $ne: null } })
+  // Above the automatic payment limit is not a problem: those go to the payer's run as usual.
+  const docs = await Invoice.find({ status: 'approved', 'automation.scheduleProblem': { $ne: null }, 'automation.scheduleProblem.code': { $ne: 'above_limit' } })
     .select('extracted.invoiceNumber extracted.vendorName extracted.total extracted.currency approval.amount automation.scheduleProblem')
     .sort({ updatedAt: -1 })
     .limit(50)
@@ -509,6 +528,7 @@ export const automationSettings = () => ({
   autoSupplierQueries: policy().autoSupplierQueries,
   autoRecheck: policy().autoRecheck,
   autoRejectUnmatched: policy().autoRejectUnmatched,
+  autoScheduleMaxAmount: policy().autoScheduleMaxAmount,
 });
 
 automationHooks.afterAgent = afterAgent;
