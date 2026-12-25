@@ -1,7 +1,8 @@
 // "Request access" on the sign-in page. A person leaves their name, work email and an
 // optional note; that is a pending request, with no account and no role. An
 // administrator (Full view > Admin > Users) approves it, choosing the roles and an initial
-// password, which creates the account through the usual createUser (so the same rules for
+// temporary password (changed at first sign-in, expiring after 72 hours unused), which creates
+// the account through the usual createUser (so the same rules for
 // emails, passwords and roles apply); or declines it. On approval the person is emailed
 // (the simulated outbox outside production). The email never contains the password: the
 // administrator gives it to them another way. Every step is in the audit log.
@@ -15,7 +16,7 @@ import { AccessRequest, OutboxMessage, User, ROLES } from '../models/index.js';
 import { config } from '../config.js';
 import { HttpError, recordAudit } from './runs.js';
 import { requireActor } from './actor.js';
-import { createUser } from './users.js';
+import { createUser, TEMPORARY_PASSWORD_HOURS } from './users.js';
 import { emailDelivery } from './paymentSystem.js';
 
 export const REQUEST_RECEIVED = 'Thanks. An administrator will look at your request. You will get an email when it is approved.';
@@ -110,7 +111,7 @@ export async function approveAccessRequest(id, body = {}, actor) {
   const r = await AccessRequest.findById(id).lean();
   if (!r) throw new HttpError(404, 'That access request no longer exists.');
   if (r.status !== 'pending') throw new HttpError(409, `That request was already ${r.status} by ${r.decidedBy?.name || 'someone else'}.`);
-  const user = await createUser({ email: r.email, name: r.name, password: body.password, roles }, actor);
+  const user = await createUser({ email: r.email, name: r.name, password: body.password, roles, temporary: true }, actor);
   const done = await claim(id, 'approved', { roles, userId: String(user.id) }, actor).catch(async (err) => {
     await User.deleteOne({ _id: user.id, email: r.email }); // someone else decided first: no second account
     throw err;
@@ -151,7 +152,8 @@ async function tellApproved(r, actor) {
     `Hello ${r.name},`,
     '',
     `${actor.name} approved your request for access to Profitis (Finance Operations Agent), with the role${r.roles.length === 1 ? '' : 's'} ${r.roles.join(', ')}.`,
-    'Sign in with this email address. Your administrator will give you your first password separately: it is never sent by email.',
+    'Sign in with this email address. Your administrator will give you a temporary first password separately: it is never sent by email.',
+    `At your first sign-in you choose your own password. The temporary one stops working after ${TEMPORARY_PASSWORD_HOURS} hours if it is not used; your administrator can then set a new one.`,
     '',
     ...(config.companyName ? [config.companyName] : []),
   ].join('\n');

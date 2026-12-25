@@ -22,6 +22,7 @@ export const CSRF_HEADER = 'x-foa-request';
 
 export const NOT_SIGNED_IN = 'Sign in to continue.';
 export const NO_ROLE = 'Your account has no role yet. Ask an administrator to give you one.';
+export const PASSWORD_CHANGE_REQUIRED = 'Choose your own password first: the one you signed in with is temporary.';
 export const CSRF_REFUSED = 'This request was refused because it did not come from the dashboard. Reload the page and try again.';
 
 export function loadUser() {
@@ -44,9 +45,18 @@ export function requireUser(req, res, next) {
   next();
 }
 
+// Signed in with a temporary password: every role-checked route waits until the person has
+// chosen their own (POST /api/auth/password, /me and sign out only need requireUser).
+const mustChange = (req, res) => {
+  if (!req.user?.mustChangePassword) return false;
+  res.status(403).json({ error: PASSWORD_CHANGE_REQUIRED, code: 'password_change_required' });
+  return true;
+};
+
 export function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: NOT_SIGNED_IN });
+    if (mustChange(req, res)) return;
     if (!hasRole(req.user, ...roles)) return res.status(403).json({ error: `This needs the ${roles.join(' or ')} role.` });
     next();
   };
@@ -55,6 +65,7 @@ export function requireRole(...roles) {
 // An account with no role can sign in and out, but sees no financial records.
 export function requireAnyRole(req, res, next) {
   if (!req.user) return res.status(401).json({ error: NOT_SIGNED_IN });
+  if (mustChange(req, res)) return;
   if (!hasRole(req.user, ...ROLES)) return res.status(403).json({ error: NO_ROLE });
   next();
 }

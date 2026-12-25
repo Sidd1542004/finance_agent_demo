@@ -53,7 +53,7 @@ export function createAuthRouter({ auth = config.auth } = {}) {
       const setupRequired = !req.user && (await userCount()) === 0;
       res.set('Cache-Control', 'no-store');
       res.json({
-        user: req.user ? { id: req.user.id, email: req.user.email, name: req.user.name, roles: req.user.roles } : null,
+        user: req.user ? { id: req.user.id, email: req.user.email, name: req.user.name, roles: req.user.roles, mustChangePassword: Boolean(req.user.mustChangePassword) } : null,
         setupRequired,
         setupEnabled: Boolean(auth.setupToken),
         // The sign-in page's "Sample data only" line. Nothing else about the server.
@@ -91,8 +91,8 @@ export function createAuthRouter({ auth = config.auth } = {}) {
     '/password',
     requireUser,
     wrap(async (req, res) => {
-      await changeOwnPassword(req.user, req.body?.currentPassword, req.body?.newPassword);
-      res.json({ ok: true });
+      const user = await changeOwnPassword(req.user, req.body?.currentPassword, req.body?.newPassword);
+      res.json({ ok: true, user });
     }),
   );
 

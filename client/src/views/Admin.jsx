@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { money, when, ROLE_LABEL } from '../format.js';
 import { useBusy } from '../shared.jsx';
+import { temporaryNote } from '../passwordForm.js';
 import Ingestion from './Ingestion.jsx';
 
 // Administrators: user accounts and roles, and the simulated bank's settings
@@ -61,8 +62,9 @@ function AccessRequests({ requests, busy, act, onNotice }) {
     <section className="panel access-requests" aria-labelledby="access-title">
       <h2 id="access-title">Access requests{requests.pending.length ? ` (${requests.pending.length})` : ''}</h2>
       <p className="hint">
-        People who used Request access on the sign-in page. Approving one creates their account with the roles you choose and the first password you set; they are emailed that they
-        were approved (never the password: give it to them another way). Declining makes no account.
+        People who used Request access on the sign-in page. Approving one creates their account with the roles you choose and a temporary first password you set; they are emailed
+        that they were approved (never the password: give it to them another way), choose their own password at first sign-in, and the temporary one stops working after 72 hours
+        unused. Declining makes no account.
       </p>
       {requests.pending.length === 0 ? (
         <p className="hint" role="status">
@@ -88,7 +90,7 @@ function AccessRequests({ requests, busy, act, onNotice }) {
                     ))}
                   </fieldset>
                   <label className="field-label" htmlFor={`ar-pw-${r.id}`}>
-                    First password (12+ characters)
+                    Temporary first password (12+ characters; they choose their own at first sign-in, and it expires after 72 hours unused)
                   </label>
                   <input id={`ar-pw-${r.id}`} type="password" autoComplete="new-password" value={open.password} onChange={(e) => setOpen({ ...open, password: e.target.value })} />
                   <div className="decision-actions">
@@ -185,6 +187,7 @@ function Users({ users, me, busy, act }) {
                 <td>
                   {u.name}
                   {u.locked ? <span className="tag tag-err">Locked</span> : null}
+                  {temporaryNote(u, when) ? <span className={`tag${u.temporaryPasswordExpired ? ' tag-err' : ''}`}>{temporaryNote(u, when)}</span> : null}
                 </td>
                 <td>{u.email}</td>
                 {users.roles.map((r) => (
@@ -207,7 +210,9 @@ function Users({ users, me, busy, act }) {
                     className="btn btn-outline"
                     disabled={working}
                     onClick={() => {
-                      const pw = window.prompt(`New password for ${u.name} (at least 12 characters). They will be signed out everywhere.`);
+                      const pw = window.prompt(
+                        `Temporary password for ${u.name} (at least 12 characters). They will be signed out everywhere, must choose their own at the next sign-in, and it stops working after 72 hours if unused.`,
+                      );
                       if (pw) act(`pw-${u.id}`, () => api.resetPassword(u.id, pw));
                     }}
                   >

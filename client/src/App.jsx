@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, SIGNED_OUT } from './api.js';
+import { api, SIGNED_OUT, PASSWORD_CHANGE } from './api.js';
 import { useBusy } from './shared.jsx';
 import { hasRole, ROLE_LABEL } from './format.js';
 import InvoicesView from './views/Invoices.jsx';
@@ -11,7 +11,7 @@ import ReportView from './views/Report.jsx';
 import AdminView from './views/Admin.jsx';
 import SettingsView from './views/Settings.jsx';
 import AskView from './views/Ask.jsx';
-import Login from './views/Login.jsx';
+import Login, { ChoosePassword } from './views/Login.jsx';
 import SimpleApp from './simple/SimpleApp.jsx';
 import { viewInAddress, rememberedView, rememberView } from './simple/route.js';
 import { effectiveView, mayUseFullView } from './simple/browse.js';
@@ -78,8 +78,10 @@ export default function App() {
     });
   }, [loadSession]);
 
-  // Signed in: the settings the screens need. Signed out: nothing beyond the health check.
-  const userId = session?.user?.id || null;
+  // Signed in: the settings the screens need. Signed out, or still on a temporary password:
+  // nothing beyond the health check (the server refuses the rest until a password is chosen).
+  const mustChangePassword = Boolean(session?.user?.mustChangePassword);
+  const userId = session?.user && !mustChangePassword ? session.user.id : null;
   const loadStatus = useCallback(() => api.status().then(setHealth), []);
   useEffect(() => {
     if (!userId) {
@@ -115,8 +117,14 @@ export default function App() {
   useEffect(() => {
     const onSignedOut = () => setSession((s) => (s?.user ? { user: null, setupRequired: false, setupEnabled: false } : s));
     window.addEventListener(SIGNED_OUT, onSignedOut);
-    return () => window.removeEventListener(SIGNED_OUT, onSignedOut);
-  }, []);
+    // A request refused because the password is temporary: read the session again (it says so).
+    const onPasswordChange = () => loadSession().catch(() => {});
+    window.addEventListener(PASSWORD_CHANGE, onPasswordChange);
+    return () => {
+      window.removeEventListener(SIGNED_OUT, onSignedOut);
+      window.removeEventListener(PASSWORD_CHANGE, onPasswordChange);
+    };
+  }, [loadSession]);
 
   const user = session?.user || null;
 
@@ -235,6 +243,23 @@ export default function App() {
             setError(null);
             setSession({ user: u, setupRequired: false, setupEnabled: false });
           }}
+        />
+      </div>
+    );
+
+  // A temporary password (set by an administrator): choose your own before anything else.
+  if (session?.user && mustChangePassword)
+    return (
+      <div className="app app-signin">
+        {banners}
+        <ChoosePassword
+          user={session.user}
+          onDone={(u) => {
+            setError(null);
+            setNotice('Your password is changed. Use it from now on.');
+            setSession((s) => ({ ...s, user: { ...s.user, ...u, mustChangePassword: false } }));
+          }}
+          onSignOut={signOut}
         />
       </div>
     );

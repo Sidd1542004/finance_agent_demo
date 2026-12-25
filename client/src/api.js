@@ -8,6 +8,7 @@ const UNREACHABLE = 'Cannot reach the server. Locally, check that the API is run
 
 // Fired when the server says the session has ended, so the app shows the sign-in page.
 export const SIGNED_OUT = 'foa:signed-out';
+export const PASSWORD_CHANGE = 'foa:password-change-required';
 
 async function request(path, options = {}) {
   let res;
@@ -29,6 +30,8 @@ async function request(path, options = {}) {
     /* not JSON: handled below */
   }
   if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(SIGNED_OUT));
+  // Signed in with a temporary password: the app shows "Choose your password" (App.jsx).
+  if (res.status === 403 && data?.code === 'password_change_required') window.dispatchEvent(new Event(PASSWORD_CHANGE));
   if (!res.ok) {
     const err = new Error(data?.error || (res.status >= 500 ? UNREACHABLE : `The request failed (${res.status}).`));
     err.status = res.status; // e.g. 409: the record changed since it was shown

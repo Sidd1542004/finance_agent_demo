@@ -31,6 +31,10 @@ export const User = model(
       lockedUntil: { type: Date, default: null },
       lastLoginAt: { type: Date, default: null },
       passwordChangedAt: { type: Date, default: null },
+      // Set by an administrator (approving an access request, or resetting the password): the
+      // person must choose their own at first sign-in, and it stops working after 72 hours unused.
+      temporaryPassword: { type: Boolean, default: false },
+      temporaryPasswordExpiresAt: { type: Date, default: null },
       createdBy: { type: String, default: null },
     },
     { timestamps: true },

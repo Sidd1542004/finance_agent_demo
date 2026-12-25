@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api.js';
+import { newPasswordProblem, PASSWORD_MIN } from '../passwordForm.js';
 import markLight from '../assets/profitis-mark-light.png';
 
 // The sign-in page, split screen: the brand panel (navy, on the left; a short header on
@@ -26,6 +27,95 @@ function FeatureIcon({ kind }) {
         <path d={paths[kind]} />
       </svg>
     </span>
+  );
+}
+
+/** The brand panel, shared by the sign-in page and "Choose your password". */
+function BrandPanel({ demoMode }) {
+  return (
+    <section className="signin-brand" aria-label="Profitis Finance Operations Agent">
+      <div className="signin-logo">
+        <img src={markLight} alt="" width="36" height="36" />
+        <span>Profitis</span>
+      </div>
+      <div className="signin-pitch">
+        <p className="signin-kicker">Finance Operations Agent</p>
+        <p className="signin-headline">The agent does the checking. People approve every invoice.</p>
+        <ul className="signin-features">
+          {FEATURES.map(([kind, text]) => (
+            <li key={kind}>
+              <FeatureIcon kind={kind} />
+              <span>{text}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {demoMode && <p className="signin-foot">Sample data only. Payments go to a simulated bank: no real money moves.</p>}
+    </section>
+  );
+}
+
+/**
+ * Signed in with a temporary password (an administrator approved an access request or reset
+ * the password): the person chooses their own before seeing anything else. POST /api/auth/password.
+ */
+export function ChoosePassword({ user, onDone, onSignOut }) {
+  const [form, setForm] = useState({ current: '', next: '', confirm: '' });
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const submit = async (e) => {
+    e.preventDefault();
+    const problem = newPasswordProblem(form);
+    if (problem) return setError(problem);
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api.changePassword(form.current, form.next);
+      onDone(res.user || {});
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="signin">
+      <BrandPanel />
+      <main className="signin-panel">
+        <form className="signin-form" onSubmit={submit} aria-labelledby="choose-title" noValidate>
+          <img className="signin-mark" src={markLight} alt="" width="56" height="56" />
+          <h1 id="choose-title">Choose your password</h1>
+          <p className="signin-sub">
+            Welcome, {String(user?.name || '').split(' ')[0] || 'there'}. You signed in with a temporary password from your administrator. Choose your own to continue: at least{' '}
+            {PASSWORD_MIN} characters.
+          </p>
+          <label className="signin-label" htmlFor="cp-current">
+            Temporary password
+          </label>
+          <input className="signin-input" id="cp-current" type="password" value={form.current} onChange={set('current')} autoComplete="current-password" required />
+          <label className="signin-label" htmlFor="cp-next">
+            New password
+          </label>
+          <input className="signin-input" id="cp-next" type="password" value={form.next} onChange={set('next')} autoComplete="new-password" required minLength={PASSWORD_MIN} />
+          <label className="signin-label" htmlFor="cp-confirm">
+            New password again
+          </label>
+          <input className="signin-input" id="cp-confirm" type="password" value={form.confirm} onChange={set('confirm')} autoComplete="new-password" required />
+          {error && (
+            <p className="signin-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="signin-btn signin-btn-primary" type="submit" disabled={busy}>
+            {busy ? 'Working…' : 'Save and continue'}
+          </button>
+          <button type="button" className="signin-btn signin-btn-secondary" onClick={onSignOut} disabled={busy}>
+            Sign out
+          </button>
+        </form>
+      </main>
+    </div>
   );
 }
 
@@ -71,25 +161,7 @@ export default function Login({ setupRequired, setupEnabled, demoMode = false, o
 
   return (
     <div className="signin">
-      <section className="signin-brand" aria-label="Profitis Finance Operations Agent">
-        <div className="signin-logo">
-          <img src={markLight} alt="" width="36" height="36" />
-          <span>Profitis</span>
-        </div>
-        <div className="signin-pitch">
-          <p className="signin-kicker">Finance Operations Agent</p>
-          <p className="signin-headline">The agent does the checking. People approve every invoice.</p>
-          <ul className="signin-features">
-            {FEATURES.map(([kind, text]) => (
-              <li key={kind}>
-                <FeatureIcon kind={kind} />
-                <span>{text}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        {demoMode && <p className="signin-foot">Sample data only. Payments go to a simulated bank: no real money moves.</p>}
-      </section>
+      <BrandPanel demoMode={demoMode} />
 
       <main className="signin-panel">
         <form className="signin-form" onSubmit={submit} aria-labelledby="login-title">
