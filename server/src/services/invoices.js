@@ -55,10 +55,14 @@ const agentParts = {
 };
 const defaultAgent = createInvoiceAgent({ ...agentParts, extract: extractor.extract, fallback: extractor.mode === 'groq' ? readerFallback() : null });
 
-// `reading`: a scan or photo the vision reader has already read (see uploads.js).
+/** Read invoice text with the configured reader (and its fallback): { reading, fellBack }. See invoiceAgent.js read. */
+export const readInvoiceText = (text) => defaultAgent.read(text);
+
+// `reading`: a scan or photo the vision reader has already read (see uploads.js), or a
+// mailbox import read before its invoice was created (with `fellBack`: how it was read).
 // `reader`: { extract, fallback } for this run instead of the configured reader. Only
 // the demo loader passes one (services/demo.js: the AI reader, patient with rate limits).
-export async function processInvoice(invoice, { reading = null, reader = null } = {}) {
+export async function processInvoice(invoice, { reading = null, fellBack = null, reader = null } = {}) {
   const agent = reader ? createInvoiceAgent({ ...agentParts, ...reader }) : defaultAgent;
   // The policy this run checks against, fixed for the whole run and kept on it
   // ("Checked at 99% match threshold (policy v3)"). A later save does not change it.
@@ -68,7 +72,7 @@ export async function processInvoice(invoice, { reading = null, reader = null } 
 
   const result = await runAgent(
     agent,
-    { invoice, reading, policy },
+    { invoice, reading, fellBack, policy },
     {
       onStep: async (_step, steps) => {
         run.steps = [...steps];

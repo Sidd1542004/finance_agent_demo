@@ -19,6 +19,7 @@ const ITEM = {
   imported: { label: 'Imported', tone: 'ok' },
   duplicate: { label: 'Duplicate', tone: 'wait' },
   rejected: { label: 'Rejected', tone: 'err' },
+  not_invoice: { label: 'Not an invoice', tone: 'neutral' },
   failed: { label: 'Failed', tone: 'err' },
   pending: { label: 'Waiting', tone: 'wait' },
   processing: { label: 'Processing', tone: 'wait' },
@@ -31,6 +32,7 @@ const FILTERS = [
   ['duplicate', 'Duplicates'],
   ['failed', 'Failed'],
   ['rejected', 'Rejected'],
+  ['not_invoice', 'Not an invoice'],
   ['pending', 'Waiting'],
   ['skipped', 'No invoice'],
 ];
@@ -156,6 +158,24 @@ export default function Ingestion({ onError, onNotice, openInvoice }) {
                           {busy === `retry-${i.id}` ? 'Retrying…' : 'Retry'}
                         </button>
                       )}
+                      {i.removable && (
+                        <button
+                          className="btn btn-outline"
+                          disabled={working}
+                          onClick={() => {
+                            const what = i.filename || i.subject || 'this entry';
+                            const kept = i.invoice ? ' The invoice made from it is kept.' : '';
+                            if (!window.confirm(`Remove ${what} from the import log? Its sender, subject and file name are cleared and the email is not imported again.${kept}`))
+                              return;
+                            act(`remove-${i.id}`, async () => {
+                              await api.removeIngestionItem(i.id);
+                              onNotice?.(`Removed ${what} from the import log.${kept}`);
+                            });
+                          }}
+                        >
+                          {busy === `remove-${i.id}` ? 'Removing…' : 'Remove'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -208,7 +228,7 @@ function Provider({ p, working, busy, act, onNotice }) {
       const r = await api.syncMailbox(p.provider);
       if (r.error) throw new Error(`Sync stopped: ${r.error}`);
       onNotice?.(
-        `Sync finished: ${r.emailsChecked} new email${r.emailsChecked === 1 ? '' : 's'}, ${r.imported} imported, ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}, ${r.rejected} rejected, ${r.failed} failed.${r.complete ? '' : ' More is waiting: it continues on the next sync.'}`,
+        `Sync finished: ${r.emailsChecked} new email${r.emailsChecked === 1 ? '' : 's'}, ${r.imported} imported, ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}, ${r.rejected} rejected, ${r.notInvoices ?? 0} not an invoice, ${r.failed} failed.${r.complete ? '' : ' More is waiting: it continues on the next sync.'}`,
       );
     });
   const toggle = () =>
@@ -256,6 +276,10 @@ function Provider({ p, working, busy, act, onNotice }) {
           <dd>
             {c.failed} / {c.rejected}
           </dd>
+        </div>
+        <div>
+          <dt>Not an invoice</dt>
+          <dd>{c.notInvoices ?? 0}</dd>
         </div>
         <div>
           <dt>Waiting</dt>

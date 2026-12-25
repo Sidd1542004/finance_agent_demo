@@ -37,6 +37,8 @@ const anyRole = (actor) => requireActor(actor, ...ROLES);
 
 export const INVOICE_FILTERS = {
   waiting: { status: { $in: [...AWAITING_DECISION, 'failed'] } },
+  // Waiting for a decision with neither a known supplier nor a purchase order (invoiceAgent.js).
+  unmatched: { status: { $in: AWAITING_DECISION }, checks: { $elemMatch: { id: 'unmatched', status: 'fail' } } },
   pay: { status: { $in: ['approved', 'payment_pending', 'payment_processing', 'payment_failed'] } },
 };
 
@@ -44,18 +46,19 @@ const INVOICE_LIST_FIELDS =
   'status source createdAt extracted.vendorName extracted.invoiceNumber extracted.total extracted.currency decision checks.id checks.status approval.decision due match.score.total recovery.status';
 
 async function invoiceCounts() {
-  const [all, waiting, toPay, inQueue, matchedByAgent, exceptions] = await Promise.all([
+  const [all, waiting, toPay, inQueue, matchedByAgent, exceptions, unmatched] = await Promise.all([
     Invoice.countDocuments(),
     Invoice.countDocuments(INVOICE_FILTERS.waiting),
     Invoice.countDocuments(INVOICE_FILTERS.pay),
     Invoice.countDocuments({ status: { $nin: ['payment_completed', 'rejected', 'cancelled'] } }),
     Invoice.countDocuments({ 'decision.outcome': 'under_review', status: { $ne: 'cancelled' } }),
     Invoice.countDocuments({ status: { $in: ['needs_review', 'on_hold', 'failed', 'payment_failed'] } }),
+    Invoice.countDocuments(INVOICE_FILTERS.unmatched),
   ]);
-  return { all, waiting, toPay, kpis: { inQueue, matchedByAgent, exceptions, awaitingPayment: toPay } };
+  return { all, waiting, toPay, unmatched, kpis: { inQueue, matchedByAgent, exceptions, awaitingPayment: toPay } };
 }
 
-/** filter: waiting (needs a person) | pay (approved, to pay) | anything else: all. Plus before and limit (paging.js). */
+/** filter: waiting (needs a person) | unmatched (no supplier or PO found) | pay (approved, to pay) | anything else: all. Plus before and limit (paging.js). */
 export async function listInvoices(actor, { filter, ...paging } = {}) {
   anyRole(actor);
   const where = INVOICE_FILTERS[filter] || {};

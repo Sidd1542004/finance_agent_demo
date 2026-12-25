@@ -167,6 +167,7 @@ export default function InvoicesView({ health, user, onError, openId = null }) {
   const total = counts?.all ?? invoices.length;
   const waitingCount = counts?.waiting ?? invoices.filter((i) => AWAITING_DECISION.includes(i.status) || i.status === 'failed').length;
   const toPayCount = counts?.toPay ?? invoices.filter((i) => TO_PAY.includes(i.status)).length;
+  const unmatchedCount = counts?.unmatched ?? 0;
   const shown = invoices;
 
   return (
@@ -197,6 +198,9 @@ export default function InvoicesView({ health, user, onError, openId = null }) {
             <button role="tab" aria-selected={filter === 'waiting'} className="tab" onClick={() => changeFilter('waiting')}>
               Needs a person <span className={`count ${waitingCount ? 'count-wait' : ''}`}>{waitingCount}</span>
             </button>
+            <button role="tab" aria-selected={filter === 'unmatched'} className="tab" onClick={() => changeFilter('unmatched')} title="No supplier or purchase order found">
+              Unmatched <span className={`count ${unmatchedCount ? 'count-wait' : ''}`}>{unmatchedCount}</span>
+            </button>
             <button role="tab" aria-selected={filter === 'pay'} className="tab" onClick={() => changeFilter('pay')}>
               To pay <span className="count">{toPayCount}</span>
             </button>
@@ -207,7 +211,9 @@ export default function InvoicesView({ health, user, onError, openId = null }) {
                 ? 'No invoices yet. Process a sample above to see the agent work.'
                 : filter === 'pay'
                   ? 'Nothing is approved and waiting to be paid.'
-                  : 'Nothing is waiting for a person.'}
+                  : filter === 'unmatched'
+                    ? 'No invoice is waiting without a known supplier or purchase order.'
+                    : 'Nothing is waiting for a person.'}
             </p>
           ) : (
             <ul className="inv-list">

@@ -198,6 +198,41 @@ function guardAbns(extracted, text, corrected = new Map()) {
   return notes;
 }
 
+// ---------- what kind of document it is ----------
+
+export const DOCUMENT_TYPES = ['invoice', 'credit_note', 'other'];
+const CREDIT_NOTE = /\b(credit|adjustment)\s*(note|memo)\b/i;
+
+/** The AI reader's own classification from its answer, or null when it gave none (or an unknown one). */
+export function documentTypeFrom(raw) {
+  const type = String(raw?.documentType || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (!DOCUMENT_TYPES.includes(type)) return null;
+  return { type, reason: str(raw.documentTypeReason)?.slice(0, 300) ?? null, by: 'ai' };
+}
+
+/**
+ * Is this an invoice (or a credit note)? The AI reader's classification when it gave one;
+ * otherwise (the rules reader) it must have an invoice number, a supplier name and a total.
+ * Returns { type: invoice | credit_note | other, reason, by: ai | rules }.
+ */
+export function documentKind(reading, text = '') {
+  const said = reading?.extraction?.documentType;
+  if (said && DOCUMENT_TYPES.includes(said.type)) {
+    const reason = said.reason || (said.type === 'other' ? 'The AI reader says this is not an invoice or a credit note.' : null);
+    return { type: said.type, reason, by: said.by || 'ai' };
+  }
+  const e = reading?.extracted || {};
+  const missing = [!e.invoiceNumber && 'invoice number', !e.vendorName && 'supplier name', (e.total === null || e.total === undefined) && 'total'].filter(Boolean);
+  if (missing.length) {
+    const list = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(', ')} or ${missing[missing.length - 1]}`;
+    return { type: 'other', reason: `No ${list} was found on it, so it does not look like an invoice.`, by: 'rules' };
+  }
+  return { type: CREDIT_NOTE.test(String(text)) ? 'credit_note' : 'invoice', reason: null, by: 'rules' };
+}
+
 // Which grounding label belongs to which field (see ungroundedFields).
 const GROUNDING_LABEL = { invoiceNumber: 'invoice number', abn: 'ABN', gstin: 'GSTIN', poNumber: 'purchase order number', total: 'total' };
 
@@ -244,6 +279,7 @@ function finish(extracted, text, meta, corrected = new Map()) {
       reader: { confidence: raw, notes: meta.notes ? String(meta.notes).trim() || null : null },
       ...(meta.hints ? { hints: meta.hints } : {}),
       ...(meta.fallback ? { fallback: meta.fallback } : {}),
+      ...(meta.documentType ? { documentType: meta.documentType } : {}),
       ...(corrections.length ? { corrected: corrections } : {}),
     },
   };
@@ -271,6 +307,7 @@ export function applyCorrections(reading, corrections, text) {
       input: x.input,
       hints: x.hints,
       fallback: x.fallback,
+      documentType: x.documentType,
       confidence: x.reader?.confidence ?? x.rawConfidence ?? x.confidence,
       notes: x.reader?.notes ?? null,
     },
@@ -453,7 +490,9 @@ Return one JSON object with exactly these keys:
   "gst": number or null,            // total tax charged
   "total": number or null,          // including tax
   "confidence": number,             // 0 to 1: how sure you are that every value above is copied correctly
-  "notes": string or null           // anything unclear, missing or contradictory, in one sentence
+  "notes": string or null,          // anything unclear, missing or contradictory, in one sentence
+  "documentType": "invoice" | "credit_note" | "other",  // what this document is (see the rules below)
+  "documentTypeReason": string      // one short sentence: why you chose documentType
 }
 
 Rules:
@@ -464,7 +503,8 @@ Rules:
 - Placeholders in square brackets, such as "[My Business Name]" or "[Australian Business Nr]", are not values: use null.
 - Amounts are plain numbers without currency symbols or commas.
 - Dates on Australian invoices are day first.
-- Lower the confidence if the text is garbled, truncated or ambiguous.`;
+- Lower the confidence if the text is garbled, truncated or ambiguous.
+- "documentType" is "invoice" for a tax invoice or bill that asks to be paid, "credit_note" for a credit note or adjustment note, and "other" for anything else: a statement of account, a remittance advice, a quote, a purchase order, a delivery docket, a letter, a personal photo or screenshot. For "other", still return null for every field that is not there.`;
 
 /**
  * A reading with nothing in it: no supplier, invoice number, total or lines.
@@ -492,6 +532,7 @@ export async function extractWithGroq(text, { apiKey, model, fetchImpl, hints = 
     confidence: truncated ? Math.min(Number(raw.confidence) || 0, 0.5) : raw.confidence,
     notes: [str(raw.notes), truncated ? 'The invoice was too long and was cut off before reading.' : null].filter(Boolean).join(' '),
     hints: hints.length ? { count: hints.length, supplier: hints.find((h) => h.vendorName)?.vendorName || null } : null,
+    documentType: documentTypeFrom(raw),
   });
 }
 
@@ -536,9 +577,16 @@ export async function readInvoiceImages(images, { apiKey, model, fetchImpl } = {
     .trim()
     .slice(0, 200_000);
   if (transcription.replace(/\[illegible\]/gi, '').trim().length < 40)
-    throw new Error('No readable text was found in the image. Try a sharper scan or photo, or upload a PDF with a text layer.');
+    throw Object.assign(new Error('No readable text was found in the image. Try a sharper scan or photo, or upload a PDF with a text layer.'), { code: 'no_text' });
   const fields = raw.invoice && typeof raw.invoice === 'object' && !Array.isArray(raw.invoice) ? raw.invoice : raw;
-  const reading = finish(normalise(fields), transcription, { method: 'groq-vision', model, input: 'image', confidence: fields.confidence, notes: str(fields.notes) });
+  const reading = finish(normalise(fields), transcription, {
+    method: 'groq-vision',
+    model,
+    input: 'image',
+    confidence: fields.confidence,
+    notes: str(fields.notes),
+    documentType: documentTypeFrom(fields),
+  });
   return { transcription, reading };
 }
 

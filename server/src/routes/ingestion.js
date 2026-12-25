@@ -141,4 +141,14 @@ export function registerIngestionRoutes(api, { work }) {
       res.json(await ingestion().retry(req.params.id, req.user));
     }),
   );
+
+  // Clear an import-log entry (an email imported by mistake). Never deletes an invoice.
+  api.delete(
+    '/ingestion/items/:id',
+    admin,
+    wrap(async (req, res) => {
+      if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'That import-log entry does not exist.');
+      res.json(await ingestion().removeItem(req.params.id, req.user));
+    }),
+  );
 }

@@ -22,6 +22,7 @@ export function mailboxOutcome(results = []) {
     imported: items.filter((i) => i.status === 'imported' && i.invoiceId),
     duplicates: items.filter((i) => i.status === 'duplicate'),
     rejected: items.filter((i) => i.status === 'rejected'),
+    notInvoices: items.filter((i) => i.status === 'not_invoice'),
     failed: items.filter((i) => i.status === 'failed'),
     errors: results.filter((r) => r.error || r.data?.error).map((r) => ({ mailbox: r.label, message: r.error || r.data.error })),
   };
@@ -29,7 +30,7 @@ export function mailboxOutcome(results = []) {
 
 /**
  * One line per attachment, and per mailbox that could not be checked:
- * [{ kind: 'imported' | 'duplicate' | 'rejected' | 'failed' | 'error' | 'none', text, invoiceId? }].
+ * [{ kind: 'imported' | 'duplicate' | 'rejected' | 'not_invoice' | 'failed' | 'error' | 'none', text, invoiceId? }].
  * `invoices`: the imported invoices by id, for their one-sentence result.
  */
 export function outcomeLines(outcome, invoices = {}) {
@@ -41,6 +42,7 @@ export function outcomeLines(outcome, invoices = {}) {
     })),
     ...outcome.duplicates.map((i) => ({ kind: 'duplicate', text: `${i.filename}: already here (the same file as an invoice we have). No new invoice was made.` })),
     ...outcome.rejected.map((i) => ({ kind: 'rejected', text: `${i.filename}: not imported. ${i.reason || ''}`.trim() })),
+    ...(outcome.notInvoices || []).map((i) => ({ kind: 'not_invoice', text: `${i.filename}: not an invoice. ${i.reason || ''} No invoice was made.`.replace(/\s+/g, ' ').trim() })),
     ...outcome.failed.map((i) => ({ kind: 'failed', text: `${i.filename}: could not be imported this time. ${i.reason || ''}`.trim() })),
     ...outcome.errors.map((e) => ({ kind: 'error', text: `${e.mailbox}: the mailbox could not be checked. ${e.message}` })),
   ];

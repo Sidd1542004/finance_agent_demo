@@ -905,6 +905,213 @@ test('Outlook: connect, import, and store the rotated refresh token', async () =
   assert.equal(createSealer(KEY).open(after.credentials), microsoft.refresh, 'the newest refresh token is kept');
 });
 
+// ---------- triage: any sender; the documents decide, not the address ----------
+
+/** A one-page PDF with a text layer, made here (pdfkit), so its words are known. */
+async function textPdf(lines) {
+  const { default: PDFDocument } = await import('pdfkit');
+  const doc = new PDFDocument({ size: 'A4', margin: 50 });
+  const chunks = [];
+  doc.on('data', (c) => chunks.push(c));
+  const done = new Promise((resolve) => doc.on('end', resolve));
+  for (const l of lines) doc.fontSize(11).text(l);
+  doc.end();
+  await done;
+  return Buffer.concat(chunks);
+}
+const tweak = (buf, tag) => Buffer.concat([buf, Buffer.from(`\n%% ${tag}\n`)]);
+const failedIds = (inv) => inv.checks.filter((c) => c.status === 'fail').map((c) => c.id);
+
+test('triage: an invoice from an address nobody knows is imported and matched to its supplier and purchase order', async () => {
+  google.add({ id: 'tri-1', from: 'Someone New <someone@freemail.example>', subject: 'fwd', parts: [pdf('1', 'harbour-fwd.pdf', tweak(CLEAN, 'tri-1'))] });
+  const res = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(res.data.imported, 1, JSON.stringify(res.data));
+  const item = (await items({ messageId: 'tri-1' }))[0];
+  assert.equal(item.status, 'imported');
+  const inv = await Invoice.findById(item.invoiceId).lean();
+  const passed = (id) => inv.checks.find((c) => c.id === id)?.status === 'pass';
+  assert.ok(passed('supplier_known'), 'matched to the known supplier, whoever sent it');
+  assert.ok(passed('po_found'), 'matched to its purchase order');
+  for (const id of ['supplier_known', 'po_found', 'unmatched', 'not_an_invoice']) assert.ok(!failedIds(inv).includes(id), id);
+  assert.ok(!inv.checks.some((c) => c.id === 'unmatched'), 'no Unmatched finding for a matched invoice');
+});
+
+test('triage: an unknown sender with an unknown supplier and no purchase order lands in Needs Review as Unmatched, never rejected', async () => {
+  google.add({ id: 'tri-2', from: 'Stranger <x@nowhere.example>', parts: [pdf('1', 'unknown.pdf', tweak(NO_PO, 'tri-2'))] });
+  const res = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(res.data.imported, 1, JSON.stringify(res.data));
+  const inv = await Invoice.findById((await items({ messageId: 'tri-2' }))[0].invoiceId).lean();
+  assert.equal(inv.status, 'needs_review');
+  const unmatched = inv.checks.find((c) => c.id === 'unmatched');
+  assert.equal(unmatched?.status, 'fail');
+  assert.equal(unmatched.severity, 'review');
+  assert.match(unmatched.detail, /^Unmatched: no supplier or purchase order found/);
+  // Its own filter, for reviewers; the counts carry it too.
+  const list = await reviewer.get('/api/invoices?filter=unmatched&limit=100');
+  assert.equal(list.status, 200);
+  assert.ok(
+    list.data.items.some((i) => String(i._id || i.id) === String(inv._id)),
+    'listed under Unmatched',
+  );
+  assert.ok(
+    list.data.items.every((i) => i.checks.some((c) => c.id === 'unmatched' && c.status === 'fail')),
+    'only invoices with neither a supplier nor a PO',
+  );
+  assert.ok(list.data.counts?.unmatched >= 1 || (await reviewer.get('/api/invoices')).data.counts?.unmatched >= 1);
+  assert.equal(await Invoice.countDocuments({ status: 'rejected', 'source.kind': 'email' }), 0, 'nothing imported is rejected automatically');
+});
+
+test('triage: a photo that is not an invoice and a statement of account are recorded as Not an invoice; no invoice is made', async () => {
+  const statement = await textPdf([
+    'Harbour Office Supplies',
+    'STATEMENT OF ACCOUNT',
+    'Account: Meridian Trading',
+    'Opening balance as at 1 November 2026',
+    'Payments received: thank you',
+    'Please contact us with any questions about your account.',
+  ]);
+  const realRead = vision.read;
+  // The AI vision reader looks at the photo and says what it is, as part of reading it.
+  vision.read = async () => ({
+    transcription: 'A beach at sunset. Two people smiling. No text.',
+    reading: { extraction: { documentType: { type: 'other', reason: 'A holiday photo of a beach; there is no invoice on it.', by: 'ai' } }, confidence: 0.9 },
+  });
+  const invoices = await Invoice.countDocuments();
+  try {
+    google.add({
+      id: 'tri-3',
+      from: 'Mum <mum@family.example>',
+      subject: 'Holiday!',
+      parts: [{ partId: '1', filename: 'beach.png', mimeType: 'image/png', data: Buffer.concat([PNG, crypto.randomBytes(64)]) }],
+    });
+    google.add({ id: 'tri-4', from: 'Harbour Accounts <accounts@harbour.example>', subject: 'Your statement', parts: [pdf('1', 'statement-november.pdf', statement)] });
+    const res = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(res.data.notInvoices, 2, JSON.stringify(res.data));
+    assert.equal(res.data.imported, 0);
+  } finally {
+    vision.read = realRead;
+  }
+  assert.equal(await Invoice.countDocuments(), invoices, 'no Invoice was created');
+  const photo = (await items({ messageId: 'tri-3' }))[0];
+  assert.equal(photo.status, 'not_invoice');
+  assert.equal(photo.invoiceId, null);
+  assert.match(photo.reason, /holiday photo/);
+  const stmt = (await items({ messageId: 'tri-4' }))[0];
+  assert.equal(stmt.status, 'not_invoice');
+  assert.match(stmt.reason, /No invoice number.*total was found on it/);
+
+  // "What happened to each email": shown with its reason, and as its own filter.
+  const listed = await admin.get('/api/ingestion/items?status=not_invoice');
+  assert.equal(listed.status, 200);
+  const ids = listed.data.items.map((i) => i.id);
+  assert.ok(ids.includes(String(photo._id)) && ids.includes(String(stmt._id)));
+  assert.ok(listed.data.items.every((i) => i.status === 'not_invoice' && i.reason && !i.invoice));
+  const audit = await ingestionAudit('not_an_invoice');
+  assert.equal(audit.filter((e) => [String(photo._id), String(stmt._id)].includes(e.subjectId)).length, 2);
+  assert.ok(!/holiday|Mum|mum@family/i.test(JSON.stringify(audit)), 'the audit entry carries no personal details');
+  assert.equal((await admin.get('/api/ingestion')).data.providers.find((p) => p.provider === 'gmail').counts.notInvoices >= 2, true);
+});
+
+test('triage: a photo with no readable text at all is Not an invoice, not a failure to retry', async () => {
+  const realRead = vision.read;
+  vision.read = async () => {
+    throw Object.assign(new Error('No readable text was found in the image.'), { code: 'no_text' });
+  };
+  try {
+    google.add({
+      id: 'tri-5',
+      from: 'Friend <f@friends.example>',
+      parts: [{ partId: '1', filename: 'cat.jpg', mimeType: 'image/png', data: Buffer.concat([PNG, crypto.randomBytes(80)]) }],
+    });
+    const res = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(res.data.notInvoices, 1, JSON.stringify(res.data));
+  } finally {
+    vision.read = realRead;
+  }
+  const item = (await items({ messageId: 'tri-5' }))[0];
+  assert.equal(item.status, 'not_invoice');
+  assert.equal(item.nextAttemptAt, null, 'not retried');
+});
+
+test('triage: with the AI reader down, the basic reader alone never turns a file away; it is retried later', async () => {
+  const statement = await textPdf(['Harbour Office Supplies', 'Remittance advice', 'Thank you for your payment.']);
+  configureIngestion({
+    cfg,
+    fetchImpl: routeFetch,
+    vision,
+    now,
+    requestBudgetMs: TEST_BUDGET_MS,
+    log: quietLog,
+    readText: async (text) => {
+      const { extractWithRules } = await import('../src/agent/finance/extract.js');
+      return { reading: extractWithRules(text), fellBack: { reason: 'Groq returned an error (503).' } };
+    },
+  });
+  try {
+    google.add({ id: 'tri-6', parts: [pdf('1', 'remittance.pdf', statement)] });
+    const res = await admin.post('/api/ingestion/gmail/sync');
+    assert.equal(res.data.failed, 1, JSON.stringify(res.data));
+  } finally {
+    configureIngestion({ cfg, fetchImpl: routeFetch, vision, now, requestBudgetMs: TEST_BUDGET_MS, log: quietLog });
+  }
+  const item = (await items({ messageId: 'tri-6' }))[0];
+  assert.equal(item.status, 'failed');
+  assert.match(item.reason, /Could not tell yet whether this is an invoice/);
+  assert.ok(item.nextAttemptAt, 'tried again later');
+});
+
+test('triage: the import log entry for a personal email can be removed by an administrator only; the invoice is never deleted', async () => {
+  const photo = (await items({ messageId: 'tri-3' }))[0];
+  const imported = (await items({ messageId: 'tri-2' }))[0];
+  const path = (i) => `/api/ingestion/items/${i._id}`;
+  // Who may remove: administrators only. Signed out 401; CSRF header required.
+  assert.equal((await t.client().delete(path(photo))).status, 401);
+  for (const [who, c] of Object.entries({ reviewer, approver, payer })) assert.equal((await c.delete(path(photo))).status, 403, who);
+  assert.equal((await admin.delete(path(photo), { csrf: false })).status, 403, 'CSRF header');
+  assert.equal((await admin.delete('/api/ingestion/items/not-an-id')).status, 404);
+  assert.equal((await admin.delete('/api/ingestion/items/0123456789abcdef01234567')).status, 404);
+
+  const listedBefore = await admin.get('/api/ingestion/items?limit=100');
+  assert.equal(listedBefore.data.items.find((i) => i.id === String(photo._id))?.removable, true);
+
+  const res = await admin.delete(path(photo));
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const gone = await IngestionItem.findById(photo._id).lean();
+  assert.equal(gone.status, 'removed');
+  for (const f of ['from', 'subject', 'filename', 'sha256', 'reason']) assert.ok(gone[f] == null || gone[f] === '', `${f} cleared`);
+  assert.equal(gone.messageId, 'tri-3', 'kept, so the email is not imported again');
+  assert.ok(gone.removedBy && gone.removedAt, 'who removed it, and when');
+  assert.equal((await admin.delete(path(photo))).status, 404, 'removing twice');
+  const after = await admin.get('/api/ingestion/items?limit=100');
+  assert.ok(!after.data.items.some((i) => i.id === String(photo._id)), 'no longer listed');
+  const asked = await admin.get('/api/ingestion/items?status=removed&limit=100');
+  assert.ok(!asked.data.items.some((i) => i.status === 'removed'), 'removed entries are never listed, even when asked for');
+
+  // An imported email's entry: removed, the invoice stays.
+  const r2 = await admin.delete(path(imported));
+  assert.equal(r2.status, 200);
+  assert.equal(r2.data.invoiceKept, String(imported.invoiceId));
+  assert.ok(await Invoice.exists({ _id: imported.invoiceId }), 'the invoice is never deleted');
+
+  // Audited, with who and when, without the sender, subject or file name.
+  const audit = (await ingestionAudit('item_removed')).filter((e) => [String(photo._id), String(imported._id)].includes(e.subjectId));
+  assert.equal(audit.length, 2);
+  assert.ok(audit.every((e) => e.to === 'removed' && e.actor && e.actorId));
+  assert.ok(!/mum@family|Holiday|beach\.png|nowhere\.example|unknown\.pdf/i.test(JSON.stringify(audit)));
+
+  // The next sync does not bring it back.
+  const invoices = await Invoice.countDocuments();
+  const sync = await admin.post('/api/ingestion/gmail/sync');
+  assert.equal(sync.status, 200);
+  assert.equal(await Invoice.countDocuments(), invoices);
+  assert.equal(await IngestionItem.countDocuments({ messageId: 'tri-3' }), 1);
+
+  // An entry still being processed cannot be removed.
+  const busy = await IngestionItem.create({ provider: 'gmail', messageId: 'tri-busy', attachmentKey: '1', status: 'processing', filename: 'busy.pdf' });
+  assert.equal((await admin.delete(`/api/ingestion/items/${busy._id}`)).status, 409);
+  await IngestionItem.deleteOne({ _id: busy._id });
+});
+
 // ---------- disconnecting, and everything else still works ----------
 
 test('disconnecting revokes and deletes the stored token, and stops polling', async () => {

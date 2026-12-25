@@ -10,7 +10,11 @@
 //               attachment (unique: provider + message + attachment), then
 //               process pending items within a time budget
 //   process     claim one item atomically, download, check the bytes, hash,
-//               read, create the invoice (unique file hash), run the agent
+//               read, decide whether it is an invoice (or a credit note), create
+//               the invoice (unique file hash), run the agent. Any sender: the
+//               supplier, purchase order and delivery slip checks decide what
+//               happens to an invoice. A file that is not an invoice creates nothing
+//               ("Not an invoice" in the log); an administrator may remove log entries.
 //
 // Safe to repeat: a message already recorded is not read again; an item is
 // claimed by one worker at a time (with a lease, in case a worker dies); the
@@ -29,7 +33,8 @@ import { createGmail } from '../ingestion/providers/gmail.js';
 import { createOutlook } from '../ingestion/providers/outlook.js';
 import { redactSecrets } from '../safeUri.js';
 import { readUpload } from './uploads.js';
-import { processInvoice, visionReader } from './invoices.js';
+import { processInvoice, visionReader, readInvoiceText } from './invoices.js';
+import { documentKind } from '../agent/finance/extract.js';
 import { keepInvoiceDocument } from './invoiceDocuments.js';
 import { withDeadline } from '../llm/deadline.js';
 import { HttpError, recordAudit } from './runs.js';
@@ -62,6 +67,8 @@ export function createIngestion({
   fetchImpl = (...args) => fetch(...args),
   vision = visionReader,
   read = readUpload,
+  // Reads a file's text before any invoice exists: { reading, fellBack } (invoiceAgent.js read).
+  readText = readInvoiceText,
   process: runAgent = processInvoice,
   keepDocument = keepInvoiceDocument,
   // The most a sync (or a retry) may take: its AI reader calls are cut to the time left.
@@ -103,8 +110,8 @@ export function createIngestion({
 
   async function counts(name) {
     const [byStatus, messages] = await Promise.all([
-      IngestionItem.aggregate([{ $match: { provider: name } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
-      IngestionItem.aggregate([{ $match: { provider: name } }, { $group: { _id: '$messageId' } }, { $count: 'n' }]),
+      IngestionItem.aggregate([{ $match: { provider: name, status: { $ne: 'removed' } } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+      IngestionItem.aggregate([{ $match: { provider: name, status: { $ne: 'removed' } } }, { $group: { _id: '$messageId' } }, { $count: 'n' }]),
     ]);
     const c = Object.fromEntries(byStatus.map((s) => [s._id, s.n]));
     return {
@@ -112,6 +119,7 @@ export function createIngestion({
       imported: c.imported || 0,
       duplicates: c.duplicate || 0,
       rejected: c.rejected || 0,
+      notInvoices: c.not_invoice || 0,
       failed: c.failed || 0,
       pending: (c.pending || 0) + (c.processing || 0),
       withoutInvoice: c.skipped || 0,
@@ -414,6 +422,16 @@ export function createIngestion({
 
   const reject = (item, reason) => finishAs(item, { status: 'rejected', reason }, 'attachment_rejected', `${item.filename} from ${item.from || 'unknown sender'}.`, reason);
 
+  // Not an invoice or a credit note: nothing is created. The reason stays on the log entry
+  // (which an administrator can remove); the audit entry names neither the file nor the sender.
+  const notAnInvoice = (item, reason) =>
+    finishAs(
+      item,
+      { status: 'not_invoice', reason, nextAttemptAt: null },
+      'not_an_invoice',
+      'An attachment was read and is not an invoice or a credit note; no invoice was created.',
+    );
+
   async function failItem(item, message) {
     const more = item.attempts < cfg.maxAttempts;
     const reason = more ? message : `${message} No more automatic retries: retry it from the Admin screen.`;
@@ -524,6 +542,9 @@ export function createIngestion({
     try {
       reading = await read({ originalname: item.filename, mimetype: item.mimeType, buffer }, { vision });
     } catch (err) {
+      // The vision reader worked and found no text at all: a photo, not a scanned invoice.
+      if (err?.code === 'no_text')
+        return notAnInvoice(item, 'No text could be read from the image, so it does not look like an invoice. If it is a scan of one, ask the sender for a sharper copy or a PDF.');
       // 400: the file cannot be read (damaged, password protected, no text). 422 and others: may work later.
       if (err instanceof HttpError && err.status === 400) return reject(item, err.message);
       return failItem(item, `The invoice reader failed: ${safe(err)}`);
@@ -533,6 +554,27 @@ export function createIngestion({
       .trim();
     if (!rawText) return reject(item, 'No text could be read from the file.');
     if (rawText.length > MAX_TEXT) return reject(item, 'The file has too much text for one invoice.');
+
+    // Is it an invoice (or a credit note)? Decided from the reading, before anything is created:
+    // the AI reader classifies as it reads; the rules reader needs an invoice number, a supplier and a total.
+    let triaged = reading.reading ? { reading: reading.reading, fellBack: null } : null;
+    if (!triaged) {
+      try {
+        triaged = await readText(rawText);
+      } catch (err) {
+        return failItem(item, `The invoice reader failed: ${safe(err)}`);
+      }
+    }
+    const docKind = documentKind(triaged.reading, rawText);
+    if (docKind.type === 'other') {
+      // With the AI reader down, the basic reader alone never turns a file away: try again later.
+      if (triaged.fellBack)
+        return failItem(
+          item,
+          `Could not tell yet whether this is an invoice: the AI reader was unavailable (${triaged.fellBack.reason}), and the basic reader found no invoice number, supplier and total.`,
+        );
+      return notAnInvoice(item, docKind.reason);
+    }
 
     let invoice;
     try {
@@ -569,7 +611,8 @@ export function createIngestion({
       subjectId: item._id,
       detail: `Invoice ${invoice._id} created from ${item.filename} (from ${item.from || 'unknown sender'}, received ${item.receivedAt ? new Date(item.receivedAt).toISOString() : 'unknown'}).`,
     });
-    await runAgent(invoice, { reading: reading.reading || null });
+    // Already read above: the agent goes on from that reading (and knows whether the rules reader stood in).
+    await runAgent(invoice, { reading: triaged.reading, fellBack: triaged.fellBack });
     return finish(item, invoice._id);
   }
 
@@ -601,6 +644,7 @@ export function createIngestion({
     if (s === 'imported') result.imported += 1;
     else if (s === 'duplicate') result.duplicates += 1;
     else if (s === 'rejected') result.rejected += 1;
+    else if (s === 'not_invoice') result.notInvoices = (result.notInvoices || 0) + 1;
     else if (s === 'failed') result.failed += 1;
     // What became of each attachment in this sync, for whoever started it (Simple mode's Add an invoice).
     if (result.items && done) {
@@ -637,6 +681,7 @@ export function createIngestion({
       imported: 0,
       duplicates: 0,
       rejected: 0,
+      notInvoices: 0,
       failed: 0,
       withoutInvoice: 0,
       items: [],
@@ -698,13 +743,13 @@ export function createIngestion({
         if (recovered.modifiedCount) await note(name, 'recovered', { from: 'error', to: 'connected', detail: 'The mailbox answered again; the authorisation error is cleared.' });
       }
     }
-    const busy = result.emailsChecked || result.imported || result.duplicates || result.failed || result.rejected || result.error;
+    const busy = result.emailsChecked || result.imported || result.duplicates || result.failed || result.rejected || result.notInvoices || result.error;
     if (trigger === 'manual' || busy) {
       await note(name, result.error ? 'sync_failed' : 'sync_completed', {
         actor: user ? user.name : ACTOR,
         actorId: user?.id || null,
         reason: result.error,
-        detail: `${trigger === 'manual' ? 'Manual' : 'Scheduled'} sync: ${result.emailsChecked} new email(s), ${result.imported} imported, ${result.duplicates} duplicate(s), ${result.rejected} rejected, ${result.failed} failed.`,
+        detail: `${trigger === 'manual' ? 'Manual' : 'Scheduled'} sync: ${result.emailsChecked} new email(s), ${result.imported} imported, ${result.duplicates} duplicate(s), ${result.notInvoices} not an invoice, ${result.rejected} rejected, ${result.failed} failed.`,
       });
     }
     return result;
@@ -727,9 +772,9 @@ export function createIngestion({
   // ----- the event list and retries -----
 
   async function listItems({ provider, status, before, limit = 50 } = {}) {
-    const filter = {};
+    const filter = { status: { $ne: 'removed' } };
     if (provider && providers[provider]) filter.provider = provider;
-    if (status && IngestionItem.schema.path('status').enumValues.includes(status)) filter.status = status;
+    if (status && status !== 'removed' && IngestionItem.schema.path('status').enumValues.includes(status)) filter.status = status;
     if (before && !Number.isNaN(Date.parse(before))) filter.createdAt = { $lt: new Date(before) };
     const n = Math.min(100, Math.max(1, Number(limit) || 50));
     const docs = await IngestionItem.find(filter)
@@ -781,7 +826,56 @@ export function createIngestion({
       duplicateOf: link(d.duplicateOf),
       duplicateSignals: d.duplicateSignals || [],
       retryable: d.status === 'failed',
+      // Finished entries can be cleared (an email imported by mistake); its invoice, if any, stays.
+      removable: !['pending', 'processing'].includes(d.status),
     }));
+  }
+
+  /**
+   * An administrator clears an import-log entry, for example a personal email imported
+   * by mistake. The entry keeps only what stops the email being imported again (provider,
+   * message id, attachment key); sender, subject, file name and reason are wiped. An
+   * invoice made from it is never deleted. Audited, without the cleared details.
+   */
+  async function removeItem(id, user) {
+    requireActor(user, 'admin');
+    const item = await IngestionItem.findById(id).lean();
+    if (!item || item.status === 'removed') throw new HttpError(404, 'That import-log entry does not exist.');
+    if (['pending', 'processing'].includes(item.status)) throw new HttpError(409, 'This entry is still being processed. Wait until it finishes, then remove it.');
+    const cleared = await IngestionItem.findOneAndUpdate(
+      { _id: item._id, status: item.status },
+      {
+        $set: {
+          status: 'removed',
+          from: null,
+          subject: null,
+          receivedAt: null,
+          filename: null,
+          mimeType: null,
+          size: null,
+          sha256: null,
+          reason: null,
+          attachmentId: null,
+          duplicateSignals: [],
+          nextAttemptAt: null,
+          leaseUntil: null,
+          removedAt: now(),
+          removedBy: user.name,
+        },
+      },
+      { new: true },
+    ).lean();
+    if (!cleared) throw new HttpError(409, 'That entry changed. Reload and try again.');
+    const kept = item.invoiceId ? String(item.invoiceId) : null;
+    await note(item.provider, 'item_removed', {
+      subjectId: item._id,
+      actor: user.name,
+      actorId: user.id,
+      from: item.status,
+      to: 'removed',
+      detail: `Import-log entry removed by ${user.name}; its sender, subject and file name were cleared.${kept ? ` Invoice ${kept} made from it was kept.` : ''}`,
+    });
+    return { removed: String(item._id), invoiceKept: kept };
   }
 
   const retry = (id, user) => withDeadline(Date.now() + requestBudgetMs, () => retryNow(id, user));
@@ -804,7 +898,7 @@ export function createIngestion({
     if (!source?.credentials || source.status === 'disconnected') return { item: (await views([queued]))[0], note: 'Queued: it will be processed once the mailbox is connected.' };
     const claimed = await claim({ _id: item._id });
     if (!claimed) return { item: (await views([queued]))[0], note: 'Queued: it will be processed by the next sync.' };
-    const result = { imported: 0, duplicates: 0, rejected: 0, failed: 0 };
+    const result = { imported: 0, duplicates: 0, rejected: 0, notInvoices: 0, failed: 0 };
     try {
       await processOne(claimed, result);
     } catch (err) {
@@ -818,7 +912,22 @@ export function createIngestion({
     return { item: view };
   }
 
-  return { status, mailboxes, startConnect, completeConnect, disconnect, setEnabled, sync, cronTick, listItems, retry, configProblem, providers, redirectBase: cfg.redirectBase };
+  return {
+    status,
+    mailboxes,
+    startConnect,
+    completeConnect,
+    disconnect,
+    setEnabled,
+    sync,
+    cronTick,
+    listItems,
+    retry,
+    removeItem,
+    configProblem,
+    providers,
+    redirectBase: cfg.redirectBase,
+  };
 }
 
 // The app's instance. Tests replace it with configureIngestion({ fetchImpl, vision, cfg, ... }).

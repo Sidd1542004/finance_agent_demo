@@ -732,9 +732,16 @@ const ingestionItemSchema = new Schema(
     from: { type: String, default: null }, // sender address only
     subject: { type: String, default: null }, // first 200 characters; the body is never stored
     receivedAt: { type: Date, default: null },
-    // pending -> processing -> imported | duplicate | rejected | failed (retried while attempts remain);
-    // skipped: a message with no invoice attachment.
-    status: { type: String, enum: ['pending', 'processing', 'imported', 'duplicate', 'rejected', 'failed', 'skipped'], default: 'pending', index: true },
+    // pending -> processing -> imported | duplicate | rejected | not_invoice | failed (retried while attempts remain);
+    // skipped: a message with no invoice attachment; not_invoice: read, and not an invoice or
+    // credit note (no invoice created); removed: an administrator cleared the entry. A removed
+    // entry keeps only provider, messageId and attachmentKey, so the email is not imported again.
+    status: {
+      type: String,
+      enum: ['pending', 'processing', 'imported', 'duplicate', 'rejected', 'not_invoice', 'failed', 'skipped', 'removed'],
+      default: 'pending',
+      index: true,
+    },
     reason: { type: String, default: null },
     attempts: { type: Number, default: 0 },
     nextAttemptAt: { type: Date, default: null },
@@ -743,6 +750,8 @@ const ingestionItemSchema = new Schema(
     duplicateOf: { type: Schema.Types.ObjectId, ref: 'Invoice', default: null }, // the earlier invoice it matches
     duplicateSignals: { type: [String], default: [] },
     finishedAt: { type: Date, default: null },
+    removedAt: { type: Date, default: null },
+    removedBy: { type: String, default: null },
   },
   { timestamps: true, minimize: false },
 );
