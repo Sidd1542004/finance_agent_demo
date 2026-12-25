@@ -1112,6 +1112,102 @@ test('triage: the import log entry for a personal email can be removed by an adm
   await IngestionItem.deleteOne({ _id: busy._id });
 });
 
+test('Import as invoice anyway: a reviewer turns a Not an invoice entry into a checked invoice; who did it is audited', async () => {
+  const stmt = (await items({ messageId: 'tri-4' }))[0];
+  assert.equal(stmt.status, 'not_invoice');
+  const url = `/api/ingestion/items/${stmt._id}/import-anyway`;
+  // Who may: reviewers and administrators. Signed out 401; others 403; CSRF header required.
+  assert.equal((await t.client().post(url)).status, 401);
+  for (const [who, c] of Object.entries({ approver, payer })) assert.equal((await c.post(url)).status, 403, who);
+  assert.equal((await reviewer.post(url, {}, { csrf: false })).status, 403, 'CSRF header');
+  assert.equal((await reviewer.post('/api/ingestion/items/not-an-id/import-anyway')).status, 404);
+  assert.equal((await admin.get('/api/ingestion/items?status=not_invoice&limit=100')).data.items.find((i) => i.id === String(stmt._id))?.importable, true);
+
+  const invoices = await Invoice.countDocuments();
+  const res = await reviewer.post(url);
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.item.status, 'imported');
+  assert.match(res.data.note, /Imported/);
+  assert.equal(await Invoice.countDocuments(), invoices + 1);
+
+  const entry = await IngestionItem.findById(stmt._id).lean();
+  assert.equal(entry.status, 'imported');
+  assert.ok(entry.forceImport.by && entry.forceImport.byId, 'who asked is kept on the entry');
+  const inv = await Invoice.findById(entry.invoiceId).lean();
+  assert.equal(inv.source.kind, 'email');
+  assert.equal(inv.source.email.itemId, String(stmt._id));
+  assert.ok(inv.checks.length > 0, 'the normal checks ran');
+  assert.ok(['needs_review', 'on_hold', 'under_review'].includes(inv.status), inv.status);
+  assert.notEqual(inv.status, 'approved');
+  assert.equal(inv.checks.find((c) => c.id === 'not_an_invoice')?.status, 'fail', 'the reader’s doubt stays visible to the reviewer');
+  assert.ok(await InvoiceDocument.exists({ invoiceId: inv._id }), 'the original file is kept with the invoice');
+
+  // Audited on the import log and on the invoice, with the reviewer's name.
+  const [logged] = (await ingestionAudit('imported_anyway')).filter((e) => e.subjectId === String(stmt._id));
+  assert.ok(logged, 'import log audit entry');
+  assert.equal(logged.from, 'not_invoice');
+  assert.equal(logged.to, 'imported');
+  assert.ok(logged.actor && logged.actorId && logged.actor !== 'Agent');
+  const onInvoice = await AuditEvent.findOne({ subjectKind: 'invoice', subjectId: String(inv._id), action: 'imported_anyway' }).lean();
+  assert.equal(onInvoice?.actor, logged.actor);
+
+  // Once only: the entry is no longer Not an invoice.
+  const again = await reviewer.post(url);
+  assert.equal(again.status, 409);
+  assert.equal(await Invoice.countDocuments(), invoices + 1);
+});
+
+test('Import as invoice anyway: when the attachment is no longer in the mailbox it says so, and the entry stays as it was', async () => {
+  const gone = await IngestionItem.create({
+    provider: 'gmail',
+    messageId: 'tri-gone',
+    attachmentKey: '1',
+    attachmentId: 'att-1',
+    filename: 'deleted.pdf',
+    mimeType: 'application/pdf',
+    status: 'not_invoice',
+    reason: 'No invoice number was found on it, so it does not look like an invoice.',
+  });
+  const invoices = await Invoice.countDocuments();
+  const res = await admin.post(`/api/ingestion/items/${gone._id}/import-anyway`);
+  assert.equal(res.status, 409, JSON.stringify(res.data));
+  assert.match(res.data.error, /no longer in the mailbox/);
+  const after = await IngestionItem.findById(gone._id).lean();
+  assert.equal(after.status, 'not_invoice', 'unchanged');
+  assert.equal(after.forceImport, null);
+  assert.match(after.reason, /No invoice number/, 'its reason is kept');
+  assert.equal(await Invoice.countDocuments(), invoices, 'no invoice');
+  assert.equal((await ingestionAudit('import_anyway_refused')).filter((e) => e.subjectId === String(gone._id)).length, 1);
+  // Only Not an invoice entries: an imported one is refused.
+  const imported = (await items({ status: 'imported' }))[0];
+  assert.equal((await admin.post(`/api/ingestion/items/${imported._id}/import-anyway`)).status, 409);
+  await IngestionItem.deleteOne({ _id: gone._id });
+});
+
+test('Import as invoice anyway: with the mailbox disconnected, it says the attachment cannot be fetched', async () => {
+  const entry = await IngestionItem.create({
+    provider: 'gmail',
+    messageId: 'tri-off',
+    attachmentKey: '1',
+    attachmentId: 'att-1',
+    filename: 'x.pdf',
+    mimeType: 'application/pdf',
+    status: 'not_invoice',
+    reason: 'r',
+  });
+  const saved = await IngestionSource.findById('gmail').lean();
+  await IngestionSource.updateOne({ _id: 'gmail' }, { $set: { status: 'disconnected' } });
+  try {
+    const res = await reviewer.post(`/api/ingestion/items/${entry._id}/import-anyway`);
+    assert.equal(res.status, 409);
+    assert.match(res.data.error, /not kept in the app, and the mailbox is not connected/);
+    assert.equal((await IngestionItem.findById(entry._id).lean()).status, 'not_invoice');
+  } finally {
+    await IngestionSource.updateOne({ _id: 'gmail' }, { $set: { status: saved.status } });
+    await IngestionItem.deleteOne({ _id: entry._id });
+  }
+});
+
 // ---------- disconnecting, and everything else still works ----------
 
 test('disconnecting revokes and deletes the stored token, and stops polling', async () => {

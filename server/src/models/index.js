@@ -752,6 +752,9 @@ const ingestionItemSchema = new Schema(
     finishedAt: { type: Date, default: null },
     removedAt: { type: Date, default: null },
     removedBy: { type: String, default: null },
+    // A reviewer or administrator said "Import as invoice anyway" on a Not an invoice entry:
+    // { by, byId, at }. The is-it-an-invoice check is then skipped for this entry (retries too).
+    forceImport: { type: Schema.Types.Mixed, default: null },
   },
   { timestamps: true, minimize: false },
 );

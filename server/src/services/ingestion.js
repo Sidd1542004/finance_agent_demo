@@ -510,6 +510,9 @@ export function createIngestion({
     try {
       buffer = await withToken(name, (t) => providers[name].download(t, item.messageId, { key: item.attachmentKey, attachmentId: item.attachmentId }));
     } catch (err) {
+      // "Import anyway" on a file that is gone: say so, and leave the entry as it was.
+      if (item.forceImport && err instanceof ProviderError && err.kind === 'notFound')
+        return backToNotInvoice(item, 'The attachment is no longer in the mailbox (the email may have been deleted or moved), so it cannot be imported. Upload the file instead.');
       if (err instanceof ProviderError && err.kind === 'notFound') return reject(item, 'The email or attachment is no longer in the mailbox.');
       if (err instanceof ProviderError && err.kind === 'auth') {
         // Not this file's fault: put it back as it was, and stop.
@@ -543,6 +546,8 @@ export function createIngestion({
       reading = await read({ originalname: item.filename, mimetype: item.mimeType, buffer }, { vision });
     } catch (err) {
       // The vision reader worked and found no text at all: a photo, not a scanned invoice.
+      if (err?.code === 'no_text' && item.forceImport)
+        return backToNotInvoice(item, 'No text could be read from the image, so no invoice can be made from it. Upload a sharper copy or a PDF instead.');
       if (err?.code === 'no_text')
         return notAnInvoice(item, 'No text could be read from the image, so it does not look like an invoice. If it is a scan of one, ask the sender for a sharper copy or a PDF.');
       // 400: the file cannot be read (damaged, password protected, no text). 422 and others: may work later.
@@ -566,7 +571,8 @@ export function createIngestion({
       }
     }
     const docKind = documentKind(triaged.reading, rawText);
-    if (docKind.type === 'other') {
+    // A person looked at it and said it is an invoice: no gate, the normal checks decide.
+    if (docKind.type === 'other' && !item.forceImport) {
       // With the AI reader down, the basic reader alone never turns a file away: try again later.
       if (triaged.fellBack)
         return failItem(
@@ -614,6 +620,12 @@ export function createIngestion({
     // Already read above: the agent goes on from that reading (and knows whether the rules reader stood in).
     await runAgent(invoice, { reading: triaged.reading, fellBack: triaged.fellBack });
     return finish(item, invoice._id);
+  }
+
+  /** "Import anyway" could not go ahead: the entry goes back to Not an invoice, unchanged; the caller is told why. */
+  async function backToNotInvoice(item, refusal) {
+    await IngestionItem.updateOne({ _id: item._id, status: 'processing' }, { $set: { status: 'not_invoice', leaseUntil: null, forceImport: null }, $inc: { attempts: -1 } });
+    return { ...item, status: 'not_invoice', forceImport: null, refusal };
   }
 
   const claimable = (t) => [
@@ -826,6 +838,8 @@ export function createIngestion({
       duplicateOf: link(d.duplicateOf),
       duplicateSignals: d.duplicateSignals || [],
       retryable: d.status === 'failed',
+      // A reviewer or administrator may import a Not an invoice entry anyway.
+      importable: d.status === 'not_invoice',
       // Finished entries can be cleared (an email imported by mistake); its invoice, if any, stays.
       removable: !['pending', 'processing'].includes(d.status),
     }));
@@ -912,6 +926,85 @@ export function createIngestion({
     return { item: view };
   }
 
+  const importAnyway = (id, user) => withDeadline(Date.now() + requestBudgetMs, () => importAnywayNow(id, user));
+
+  /**
+   * "Import as invoice anyway" (reviewers and administrators): a Not an invoice entry is
+   * downloaded from the mailbox again (attachments that were turned away are never kept),
+   * made into an invoice and checked like any other. Who asked is audited.
+   */
+  async function importAnywayNow(id, user) {
+    requireActor(user, 'reviewer');
+    const item = await IngestionItem.findById(id).lean();
+    if (!item || item.status === 'removed') throw new HttpError(404, 'That import-log entry does not exist.');
+    providerFor(item.provider);
+    if (item.status !== 'not_invoice') throw new HttpError(409, 'Only an entry marked Not an invoice can be imported anyway. Reload to see what it is now.');
+    const source = await IngestionSource.findById(item.provider).select('status credentials').lean();
+    if (!source?.credentials || source.status === 'disconnected')
+      throw new HttpError(
+        409,
+        'The attachment is not kept in the app, and the mailbox is not connected, so it cannot be fetched again. Connect the mailbox, or upload the file instead.',
+      );
+    if (!item.attachmentId && !item.attachmentKey) throw new HttpError(409, 'The attachment is no longer available, so it cannot be imported. Upload the file instead.');
+    const t = now();
+    const forced = { by: user.name, byId: user.id, at: t };
+    // Compare-and-set: one person, once.
+    const claimed = await IngestionItem.findOneAndUpdate(
+      { _id: item._id, status: 'not_invoice' },
+      { $set: { status: 'processing', forceImport: forced, nextAttemptAt: null, leaseUntil: new Date(t.getTime() + ITEM_LEASE_MS) }, $inc: { attempts: 1 } },
+      { new: true },
+    ).lean();
+    if (!claimed) throw new HttpError(409, 'That entry changed. Reload and try again.');
+    const result = { imported: 0, duplicates: 0, rejected: 0, notInvoices: 0, failed: 0 };
+    let done;
+    try {
+      done = await processOne(claimed, result);
+    } catch (err) {
+      if (err instanceof ProviderError && err.kind === 'auth') {
+        await IngestionItem.updateOne({ _id: item._id, status: 'pending' }, { $set: { status: 'not_invoice', forceImport: null } });
+        await markAuthFailure(item.provider, err.message);
+        throw new HttpError(409, `${err.message} Reconnect the mailbox, then try again.`);
+      }
+      throw err;
+    }
+    if (done?.refusal) {
+      await note(item.provider, 'import_anyway_refused', {
+        subjectId: item._id,
+        actor: user.name,
+        actorId: user.id,
+        reason: done.refusal,
+        detail: `Import as invoice anyway, asked by ${user.name}: not possible.`,
+      });
+      throw new HttpError(409, done.refusal);
+    }
+    const fresh = await IngestionItem.findById(item._id).lean();
+    await note(item.provider, 'imported_anyway', {
+      subjectId: item._id,
+      actor: user.name,
+      actorId: user.id,
+      from: 'not_invoice',
+      to: fresh.status,
+      detail: `Import as invoice anyway, by ${user.name}: the entry is now ${fresh.status}${fresh.invoiceId ? ` (invoice ${fresh.invoiceId})` : ''}.`,
+    });
+    if (fresh.invoiceId)
+      await audit({
+        subjectKind: 'invoice',
+        subjectId: String(fresh.invoiceId),
+        actor: user.name,
+        actorId: user.id,
+        action: 'imported_anyway',
+        detail: `Imported from the mailbox by ${user.name}, although the reader said it was not an invoice. The normal checks were run.`,
+      }).catch((err) => log.error(`Audit entry failed: ${safe(err)}`));
+    const [view] = await views([fresh]);
+    const notes = {
+      imported: 'Imported: the invoice was created and checked.',
+      duplicate: 'Not imported: the same file is already an invoice.',
+      failed: `Could not be imported this time: ${fresh.reason || 'unknown error'}. It will be tried again.`,
+      rejected: `Not imported: ${fresh.reason || 'the file could not be read.'}`,
+    };
+    return { item: view, note: notes[fresh.status] || null };
+  }
+
   return {
     status,
     mailboxes,
@@ -923,6 +1016,7 @@ export function createIngestion({
     cronTick,
     listItems,
     retry,
+    importAnyway,
     removeItem,
     configProblem,
     providers,

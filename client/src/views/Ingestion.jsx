@@ -158,6 +158,26 @@ export default function Ingestion({ onError, onNotice, openInvoice }) {
                           {busy === `retry-${i.id}` ? 'Retrying…' : 'Retry'}
                         </button>
                       )}
+                      {i.importable && (
+                        <button
+                          className="btn btn-outline"
+                          disabled={working}
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                `Import ${i.filename || 'this attachment'} as an invoice? It is fetched from the mailbox again and checked like any other invoice. Your name is recorded.`,
+                              )
+                            )
+                              return;
+                            act(`import-${i.id}`, async () => {
+                              const r = await api.importIngestionAnyway(i.id);
+                              onNotice?.(r.note || `${i.filename}: ${ITEM[r.item?.status]?.label || r.item?.status}.`);
+                            });
+                          }}
+                        >
+                          {busy === `import-${i.id}` ? 'Importing…' : 'Import as invoice anyway'}
+                        </button>
+                      )}
                       {i.removable && (
                         <button
                           className="btn btn-outline"

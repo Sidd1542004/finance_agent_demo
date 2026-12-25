@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Wizard } from './wizard.js';
 import { stageRows, resultSentence, awaitsDecision } from './addInvoice.js';
-import { canCheckMailbox, mailboxesToCheck, mailboxOutcome, outcomeLines } from './mailbox.js';
+import { canCheckMailbox, canImportAnyway, mailboxesToCheck, mailboxOutcome, outcomeLines, withImportedAnyway } from './mailbox.js';
 import { money } from '../format.js';
 
 // "Add an invoice": choose a sample or a file (or, for an administrator, check
@@ -43,6 +43,8 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
   const [working, setWorking] = useState(false);
   const [checking, setChecking] = useState(false); // the mailbox check is running
   const [shown, setShown] = useState(0);
+  const [forcing, setForcing] = useState(null); // the entry being imported anyway
+  const [forceNote, setForceNote] = useState({}); // what the server said, by entry
   const fileRef = useRef(null);
   const [text, setText] = useState(''); // Or paste the invoice text
   const step = route.step;
@@ -142,6 +144,23 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
 
   const invoice = detail?.invoice || null;
   const rows = stageRows(detail?.run?.steps || [], shown);
+  // A person decides a Not an invoice attachment is an invoice after all: the server fetches it
+  // from the mailbox again, creates the invoice and checks it, and records who asked.
+  async function importAnyway(itemId) {
+    if (!window.confirm('Import this attachment as an invoice? It is fetched from the mailbox again and checked like any other invoice. Your name is recorded.')) return;
+    setForcing(itemId);
+    try {
+      const r = await api.importIngestionAnyway(itemId);
+      const extra = r.item?.invoice?.id ? [await api.invoice(r.item.invoice.id)] : [];
+      setMail((m) => ({ outcome: withImportedAnyway(m.outcome, r.item), details: [...m.details.filter((d) => d.invoice._id !== r.item?.invoice?.id), ...extra] }));
+      if (r.note) setForceNote((n) => ({ ...n, [itemId]: r.note }));
+    } catch (err) {
+      setForceNote((n) => ({ ...n, [itemId]: err.message }));
+    } finally {
+      setForcing(null);
+    }
+  }
+
   const finished = (Boolean(detail) || Boolean(mail)) && shown >= 6;
   // Step 2 or 3 with nothing added and nothing running (a reload mid-way): start again.
   const effective = step > 1 && !detail && !mail && !working && !route.id ? 1 : step;
@@ -263,6 +282,12 @@ export default function AddWizard({ route, go, user, onError, onExit, onReview }
           {outcomeLines(mail.outcome, invoices).map((line, i) => (
             <li key={`${line.kind}-${i}`} className={`simple-mail-line simple-mail-${line.kind}`}>
               <p>{line.text}</p>
+              {line.kind === 'not_invoice' && line.itemId && canImportAnyway(user) && (
+                <button className="btn btn-outline wizard-btn" disabled={Boolean(forcing)} onClick={() => importAnyway(line.itemId)}>
+                  {forcing === line.itemId ? 'Importing…' : 'Import as invoice anyway'}
+                </button>
+              )}
+              {line.itemId && forceNote[line.itemId] && <p className="hint">{forceNote[line.itemId]}</p>}
               {line.kind === 'imported' && awaitsDecision(invoices[line.invoiceId]) && (
                 <button className="btn btn-primary wizard-btn" onClick={() => onReview(line.invoiceId)}>
                   Review {invoices[line.invoiceId]?.extracted?.invoiceNumber || 'it'} now

@@ -42,3 +42,29 @@ test('Check the mailbox now: an attachment that is not an invoice says so, with 
   assert.equal(lines[0].kind, 'not_invoice');
   assert.equal(lines[0].text, 'statement.pdf: not an invoice. No invoice number or total was found on it, so it does not look like an invoice. No invoice was made.');
 });
+
+test('Import as invoice anyway: offered to reviewers and administrators on a Not an invoice line; the line then shows what became of it', async () => {
+  const { canImportAnyway, withImportedAnyway } = await import('../src/simple/mailbox.js');
+  for (const roles of [['reviewer'], ['admin']]) assert.equal(canImportAnyway({ roles }), true, roles.join());
+  for (const roles of [['approver'], ['payer'], []]) assert.equal(canImportAnyway({ roles }), false, roles.join());
+
+  const before = mailboxOutcome([{ label: 'Gmail', data: { items: [{ id: 'e1', status: 'not_invoice', filename: 'scan.pdf', reason: 'No invoice number was found on it.' }] } }]);
+  const [line] = outcomeLines(before);
+  assert.equal(line.kind, 'not_invoice');
+  assert.equal(line.itemId, 'e1', 'the button knows which entry it is for');
+
+  // Imported: the line becomes the invoice's result.
+  const after = withImportedAnyway(before, { id: 'e1', filename: 'scan.pdf', status: 'imported', invoice: { id: 'inv9' } });
+  assert.deepEqual(after.notInvoices, []);
+  const invoices = { inv9: { _id: 'inv9', status: 'needs_review', extracted: { invoiceNumber: 'X-1', vendorName: 'Acme' }, checks: [{ id: 'unmatched', status: 'fail' }] } };
+  const lines = outcomeLines(after, invoices);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].kind, 'imported');
+  assert.equal(lines[0].invoiceId, 'inv9');
+
+  // Refused (the attachment is gone): it stays Not an invoice.
+  const kept = withImportedAnyway(before, { id: 'e1', filename: 'scan.pdf', status: 'not_invoice', reason: 'No invoice number was found on it.' });
+  assert.equal(outcomeLines(kept)[0].kind, 'not_invoice');
+  // A duplicate: said as one.
+  assert.equal(outcomeLines(withImportedAnyway(before, { id: 'e1', filename: 'scan.pdf', status: 'duplicate' }))[0].kind, 'duplicate');
+});
