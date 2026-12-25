@@ -25,7 +25,7 @@ import { matchToPo, suggestPurchaseOrders, resolvePurchaseOrder } from './matchi
 import { fingerprints, duplicateCheck } from './duplicates.js';
 import { statusFromChecks, blockingUnverified, STATUS_LABEL } from './lifecycle.js';
 import { dueInfo } from './due.js';
-import { applyCorrections, isEmptyReading } from './extract.js';
+import { applyCorrections, isEmptyReading, documentKind } from './extract.js';
 
 const SOURCE = { sample: 'from the sample set', upload: 'as an uploaded file', paste: 'as pasted text', email: 'as an email attachment' };
 
@@ -61,8 +61,29 @@ export function fallbackCheck(invoice) {
 
 // `policy`: the default; a run may bring its own fixed copy (state.input.policy, see services/invoices.js).
 export function createInvoiceAgent({ ledger, extract, fallback = null, abr = null, policy: defaultPolicy, save, today }) {
+  /**
+   * Read invoice text with the configured reader, the rules reader standing in when the
+   * AI reader fails or returns nothing. Returns { reading, fellBack }. Used by the
+   * understand stage, and by mailbox imports to decide whether a file is an invoice
+   * before any invoice is created (services/ingestion.js).
+   */
+  async function read(text) {
+    const hints = ledger.supplierHintsFor ? await ledger.supplierHintsFor(text) : [];
+    try {
+      const reading = await extract(text, { hints });
+      if (fallback && isEmptyReading(reading)) throw Object.assign(new Error('The AI reader returned no invoice fields.'), { code: 'bad_output' });
+      return { reading, fellBack: null };
+    } catch (err) {
+      if (!fallback) throw err;
+      // Never a dead end, never an approval: the rules reader reads it, and a person checks it.
+      const fellBack = { code: err?.code || 'error', reason: String(err?.message || err).slice(0, 300), at: stampIso() };
+      return { reading: await fallback(text, fellBack), fellBack };
+    }
+  }
+
   return {
     name: 'finance.invoice-processing',
+    read,
 
     stages: {
       // 1. Receive: take the invoice in and make sure there is something to read.
@@ -95,22 +116,12 @@ export function createInvoiceAgent({ ledger, extract, fallback = null, abr = nul
       // the reader find them; reviewers' corrections are laid over the result.
       async understand(state) {
         const { invoice } = state.input;
-        const hints = ledger.supplierHintsFor ? await ledger.supplierHintsFor(invoice.rawText) : [];
-        // A scan or photo arrives already read by the vision reader; processing it
-        // again reads its transcription (the invoice text) with the text reader.
+        // A scan or photo arrives already read by the vision reader, and a mailbox import
+        // arrives already read (with how it was read: state.input.fellBack). Processing it
+        // again reads its text (or transcription) with the text reader.
         let reading = state.input.reading;
-        let fellBack = null;
-        if (!reading) {
-          try {
-            reading = await extract(invoice.rawText, { hints });
-            if (fallback && isEmptyReading(reading)) throw Object.assign(new Error('The AI reader returned no invoice fields.'), { code: 'bad_output' });
-          } catch (err) {
-            if (!fallback) throw err;
-            // Never a dead end, never an approval: the rules reader reads it, and a person checks it.
-            fellBack = { code: err?.code || 'error', reason: String(err?.message || err).slice(0, 300), at: stampIso() };
-            reading = await fallback(invoice.rawText, fellBack);
-          }
-        }
+        let fellBack = reading ? state.input.fellBack || null : null;
+        if (!reading) ({ reading, fellBack } = await read(invoice.rawText));
         // Kept across runs (since when), so a person's later corrections can clear the check.
         invoice.aiFallback = fellBack ? { ...fellBack, since: invoice.aiFallback?.since || fellBack.at } : null;
         const { extracted, extraction } = applyCorrections(reading, invoice.corrections, invoice.rawText);
@@ -197,6 +208,31 @@ export function createInvoiceAgent({ ledger, extract, fallback = null, abr = nul
         if (invoice.poOverride) match.linkedBy = invoice.poOverride;
 
         const checks = [...validation.checks, dup, ...match.checks];
+        // Whoever sent it, an invoice with neither a known supplier nor a purchase order
+        // waits for a reviewer: never rejected, and easy to find (the Unmatched filter).
+        if (!vendor && !po) {
+          checks.push({
+            id: 'unmatched',
+            label: 'Matched to a supplier or purchase order',
+            status: 'fail',
+            severity: 'review',
+            detail:
+              'Unmatched: no supplier or purchase order found. Neither the supplier nor a purchase order on file matches this invoice. A reviewer decides what it is: link a purchase order, correct the supplier, or reject it.',
+          });
+        }
+        // Uploads and pasted text are not turned away (a person chose them), but say so
+        // when the reader thinks the document is not an invoice. Mailbox imports never
+        // get here as "other": they are stopped before an invoice is created.
+        const kind = documentKind({ extracted: e, extraction: invoice.extraction }, invoice.rawText);
+        if (kind.type === 'other') {
+          checks.unshift({
+            id: 'not_an_invoice',
+            label: 'Looks like an invoice',
+            status: 'fail',
+            severity: 'review',
+            detail: `The reader thinks this may not be an invoice or a credit note: ${kind.reason}`,
+          });
+        }
         // Read from a scan or photo: the same model wrote the text and read the
         // fields from it, so a person always confirms them. Never straight to Under Review.
         const fb = fallbackCheck(invoice);

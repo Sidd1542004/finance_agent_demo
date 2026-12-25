@@ -7,10 +7,13 @@ import { hasRole } from '../format.js';
 
 // ---------- the invoices page ----------
 
-/** The status filter on the invoices page: [value, label, statuses]. */
+const unmatched = (inv) => (inv.checks || []).some((c) => c.id === 'unmatched' && c.status === 'fail');
+
+/** The status filter on the invoices page: [value, label, statuses, test (optional)]. */
 export const STATUS_FILTERS = Object.freeze([
   ['all', 'Every status', null],
   ['waiting', 'Waiting for a decision', ['under_review', 'needs_review', 'on_hold', 'received', 'processing']],
+  ['unmatched', 'Unmatched: no supplier or purchase order', ['under_review', 'needs_review', 'on_hold'], unmatched],
   ['approved', 'Approved, to pay', ['approved', 'payment_failed']],
   ['paying', 'Payment scheduled', ['payment_pending']],
   ['paid', 'Paid', ['payment_completed']],
@@ -26,10 +29,11 @@ const norm = (s) =>
 
 /** Invoices matching the search (number or supplier, punctuation and case ignored) and the status filter. */
 export function filterInvoices(items = [], { search = '', status = 'all' } = {}) {
-  const want = STATUS_FILTERS.find(([v]) => v === status)?.[2] || null;
+  const [, , want = null, test = null] = STATUS_FILTERS.find(([v]) => v === status) || [];
   const q = norm(search);
   return items.filter((inv) => {
     if (want && !want.includes(inv.status)) return false;
+    if (test && !test(inv)) return false;
     if (!q) return true;
     const e = inv.extracted || {};
     return norm(e.invoiceNumber).includes(q) || norm(e.vendorName).includes(q);

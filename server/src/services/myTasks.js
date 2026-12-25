@@ -132,6 +132,7 @@ function briefing(p) {
 // What the agent found on one invoice, as a chip: ready (nothing found), check (a problem a
 // person should look at) or suspicious (it may not be a genuine invoice from a known supplier).
 const CHIPS = [
+  ['not_an_invoice', 'May not be an invoice', 'suspicious'],
   ['duplicate', 'Possible duplicate', 'suspicious'],
   ['supplier_tax_id', 'Supplier ABN problem', 'suspicious'],
   ['supplier_known', 'Unknown supplier', 'suspicious'],
@@ -143,6 +144,7 @@ const CHIPS = [
   ['arithmetic', "Amounts don't add up", 'check'],
   ['ai_reader_unavailable', 'Read by the rules reader', 'check'],
   ['reader_confidence', 'Check how it was read', 'check'],
+  ['unmatched', 'Unmatched: no supplier or purchase order', 'check'],
   ['match_score', 'Match score below the threshold', 'check'],
 ];
 
@@ -250,6 +252,8 @@ const PROBLEM = {
   arithmetic: "Amounts don't add up",
   match_score: null, // a low score follows from the problems above
   reader_confidence: null, // how well it was read, not a problem with the invoice
+  unmatched: null, // counted as its unknown supplier and missing purchase order
+  not_an_invoice: null, // about the document, not a problem with an invoice
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;

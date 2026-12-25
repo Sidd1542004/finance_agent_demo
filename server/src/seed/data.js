@@ -211,7 +211,7 @@ export const sampleInvoices = [
     id: 'unknown-supplier',
     title: 'Unknown supplier with an invalid ABN',
     hint: 'The ABN fails the checksum and the purchase order does not exist.',
-    expect: { outcome: 'needs_review', failed: ['supplier_tax_id', 'supplier_known', 'po_found', 'match_score'] },
+    expect: { outcome: 'needs_review', failed: ['supplier_tax_id', 'supplier_known', 'po_found', 'match_score', 'unmatched'] },
     vendor: COASTAL,
     invoiceNumber: 'CPS-0388',
     invoiceDate: '29 Sep 2026',

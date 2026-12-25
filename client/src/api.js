@@ -115,6 +115,8 @@ export const api = {
   setIngestionEnabled: (provider, enabled) => request(`/ingestion/${provider}/enabled`, json({ enabled }, 'PUT')),
   syncMailbox: (provider) => request(`/ingestion/${provider}/sync`, json({})),
   retryIngestion: (id) => request(`/ingestion/items/${id}/retry`, json({})),
+  importIngestionAnyway: (id) => request(`/ingestion/items/${id}/import-anyway`, json({})),
+  removeIngestionItem: (id) => request(`/ingestion/items/${id}`, { method: 'DELETE' }),
   setSimBalance: (balance) => request('/admin/sim-bank/balance', json({ balance }, 'PUT')),
   setSimScenario: (abn, scenario) => request(`/admin/sim-bank/scenarios/${abn}`, json({ scenario }, 'PUT')),
 

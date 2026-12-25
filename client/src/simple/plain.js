@@ -49,6 +49,8 @@ export const CHECK_SENTENCE = Object.freeze({
   },
   ai_reader_unavailable: { problem: 'The AI reader was unavailable, so a person should check the details.', pass: 'Read by the AI reader.' },
   read_from_image: { problem: 'It was read from a photo or scan: check the key details.', pass: 'Read from a document with text.' },
+  unmatched: { problem: 'Unmatched: no supplier or purchase order found.', pass: 'It matches a supplier or a purchase order.' },
+  not_an_invoice: { problem: 'The reader thinks this may not be an invoice.', pass: 'It looks like an invoice.' },
 });
 
 /** Is a check a problem a person must see (failed, or could not be confirmed and blocks)? */

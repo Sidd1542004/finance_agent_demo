@@ -49,7 +49,8 @@ async function readWithVision(vision, images, name) {
   try {
     return await vision.read(images);
   } catch (err) {
-    throw new HttpError(422, `"${name}" could not be read by the AI vision reader: ${err?.message || 'unknown error'}`);
+    // code 'no_text': the reader worked but found no text (a photo, a blank page); see ingestion.js.
+    throw Object.assign(new HttpError(422, `"${name}" could not be read by the AI vision reader: ${err?.message || 'unknown error'}`), err?.code ? { code: err.code } : {});
   }
 }
 

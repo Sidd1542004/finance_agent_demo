@@ -111,6 +111,7 @@ export function client(base) {
     post: (url, body, opts) => call('POST', url, body ?? {}, opts),
     patch: (url, body, opts) => call('PATCH', url, body ?? {}, opts),
     put: (url, body, opts) => call('PUT', url, body ?? {}, opts),
+    delete: (url, opts) => call('DELETE', url, undefined, opts),
     get cookie() {
       return cookie;
     },
