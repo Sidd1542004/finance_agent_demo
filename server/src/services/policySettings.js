@@ -1,4 +1,5 @@
-// The agent's adjustable policy: the Settings screen's three sliders and one switch.
+// The agent's adjustable policy: the Settings screen's three sliders and its switches
+// (the delivery slip rule, and the agent's five automations).
 //
 // ONE PolicySettings document in MongoDB (_id 'policy'). The environment's
 // values (MATCH_THRESHOLD, PRICE_TOLERANCE_PCT, MIN_CONFIDENCE) are only the
@@ -62,7 +63,45 @@ export const POLICY_FIELDS = Object.freeze([
     label: 'Require delivery slip for goods',
     help: 'On: goods invoiced against a purchase order with no delivery slip (goods receipt) go to Needs Review and cannot be approved. Off: they are only marked as not checked. Service lines never need one.',
   },
+  // What the agent does on its own (services/automation.js). Each is recorded in the audit
+  // trail as done by "Agent" and shown on the invoice. None of them approves anything.
+  {
+    key: 'autoSchedulePayments',
+    type: 'switch',
+    group: 'automation',
+    label: 'Schedule payments after approval',
+    help: 'On: when an invoice is approved, the agent schedules its payment by EFT for the next payment slot, if the supplier’s bank details are verified and the account has the cash after everything already scheduled. Otherwise it lists the invoice under "Payments the agent couldn’t schedule". A payer can cancel or reschedule it until the bank run sends it.',
+  },
+  {
+    key: 'autoRejectDuplicates',
+    type: 'switch',
+    group: 'automation',
+    label: 'Reject duplicates',
+    help: 'On: an invoice with the same supplier and invoice number, or the same document, as one already received (and not rejected or cancelled) is rejected, with a link to the original. Other look-alikes still wait for a person.',
+  },
+  {
+    key: 'autoSupplierQueries',
+    type: 'switch',
+    group: 'automation',
+    label: 'Email the supplier about problems',
+    help: 'On: for wrong GST, billing more than delivered, a price above the order, or a delivery slip already billed by another invoice, the agent emails the supplier at the address on file, puts the invoice on hold, and sends one reminder after 5 business days. With no reply after that, a person takes over.',
+  },
+  {
+    key: 'autoRecheck',
+    type: 'switch',
+    group: 'automation',
+    label: 'Re-check when a delivery slip or purchase order arrives',
+    help: 'On: when a delivery slip or purchase order is recorded, the agent checks the waiting invoices for it again. If every check passes, the invoice becomes ready to approve (never approved).',
+  },
+  {
+    key: 'autoRejectUnmatched',
+    type: 'switch',
+    group: 'automation',
+    label: 'Reject invoices with no known supplier and no purchase order',
+    help: 'On: such an invoice is rejected. If it came by email, the sender gets one short reply (at most one a day) asking them to resend it quoting the purchase order number. An administrator can reopen it.',
+  },
 ]);
+export const AUTOMATION_KEYS = Object.freeze(POLICY_FIELDS.filter((f) => f.group === 'automation').map((f) => f.key));
 const KEYS = POLICY_FIELDS.map((f) => f.key);
 const byKey = Object.fromEntries(POLICY_FIELDS.map((f) => [f.key, f]));
 
@@ -76,6 +115,7 @@ const ENV_DEFAULTS = Object.freeze({
   priceTolerancePct: clampTo(byKey.priceTolerancePct, config.policy.priceTolerancePct),
   confidenceFloor: clampTo(byKey.confidenceFloor, config.policy.minConfidence * 100),
   requireDeliverySlip: config.policy.requireDeliverySlip !== false,
+  ...Object.fromEntries(['autoSchedulePayments', 'autoRejectDuplicates', 'autoSupplierQueries', 'autoRecheck', 'autoRejectUnmatched'].map((k) => [k, config.policy[k] !== false])),
 });
 export const policyDefaults = () => ({ ...ENV_DEFAULTS });
 
@@ -124,6 +164,7 @@ function apply(doc) {
   config.policy.priceTolerancePct = v.priceTolerancePct;
   config.policy.minConfidence = Math.round(v.confidenceFloor) / 100; // whole percent: 90 -> 0.9
   config.policy.requireDeliverySlip = v.requireDeliverySlip;
+  for (const k of AUTOMATION_KEYS) config.policy[k] = v[k];
   current = { ...v, version: doc?.version ?? 0, updatedBy: doc?.updatedBy?.id ? { id: doc.updatedBy.id, name: doc.updatedBy.name } : null, updatedAt: doc?.updatedAt ?? null };
   loadedAt = Date.now();
   return current;
@@ -159,6 +200,7 @@ export const policySnapshot = () => ({
   priceTolerancePct: current.priceTolerancePct,
   confidenceFloor: current.confidenceFloor,
   requireDeliverySlip: current.requireDeliverySlip,
+  ...Object.fromEntries(AUTOMATION_KEYS.map((k) => [k, current[k]])),
   version: current.version,
 });
 

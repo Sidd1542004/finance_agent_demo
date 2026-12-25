@@ -3,7 +3,8 @@
 // A person asks for a draft; code works out the facts (disputeFacts.js), the
 // model drafts the email from those facts only, and code checks it (template
 // otherwise, disputeDraft.js). A person reviews, edits and sends it; nothing is
-// sent automatically. Sending goes through the same delivery as payment notices
+// sent automatically, except by the agent when an administrator has switched that on
+// (services/automation.js: autoSupplierQueries). Sending goes through the same delivery as payment notices
 // (emailDelivery.js: outside production, the test recipient or the simulated
 // outbox, never the supplier) and is recorded in the outbox.
 //
@@ -121,7 +122,9 @@ export function createSupplierDisputes({ delivery, buyer, policy, llm = () => ({
    * A person asks for a draft. Returns { dispute, created }. An open query for
    * the invoice (draft or sent) is returned instead of a second one.
    */
-  async function draftDispute(invoiceId, actor) {
+  // `options` (the agent only, services/automation.js): `template` { subject, body }, written by
+  // code, instead of the model's draft; `problems`, what the agent asks about (kept on the query).
+  async function draftDispute(invoiceId, actor, options = {}) {
     requireActor(actor, ...DISPUTE_ROLES);
     const invoice = await loadInvoice(invoiceId);
     const open = await SupplierDispute.findOne({ invoiceId: invoice._id, open: true }).lean();
@@ -131,7 +134,9 @@ export function createSupplierDisputes({ delivery, buyer, policy, llm = () => ({
     if (!facts.variances.length) throw new HttpError(409, 'The variance on this invoice is not in the supplier’s favour, so there is nothing to ask them for.');
     if (!facts.supplierEmail) throw new HttpError(409, 'The supplier has no email address in our records.');
 
-    const written = await writeDraft(facts, llm());
+    const written = options.template
+      ? { subject: options.template.subject, greeting: greetingFor(facts), body: options.template.body, aiDrafted: false, fallbackReason: 'agent_template' }
+      : await writeDraft(facts, llm());
     let dispute;
     try {
       dispute = (
@@ -142,6 +147,7 @@ export function createSupplierDisputes({ delivery, buyer, policy, llm = () => ({
           to: facts.supplierEmail,
           draft: { subject: written.subject, greeting: written.greeting, body: written.body, aiDrafted: written.aiDrafted, fallbackReason: written.fallbackReason },
           createdBy: by(actor),
+          ...(options.problems ? { byAgent: true, problems: options.problems } : {}),
         })
       ).toObject();
     } catch (err) {
@@ -200,15 +206,18 @@ export function createSupplierDisputes({ delivery, buyer, policy, llm = () => ({
     return saved;
   }
 
-  /** A person sends the draft. Only once: two clicks, or two people, send one email. */
-  async function sendDispute(id, actor) {
+  /**
+   * A person (or the agent) sends the draft. Only once: two clicks, or two people, send one email.
+   * `signAs`: the name in the signature instead of the sender's (the agent signs as accounts payable).
+   */
+  async function sendDispute(id, actor, { signAs = null } = {}) {
     requireActor(actor, ...DISPUTE_ROLES);
     const d = await load(id);
     if (d.status !== 'draft') throw new HttpError(409, `This query is already ${d.status}.`);
     const claimed = await SupplierDispute.findOneAndUpdate({ _id: d._id, status: 'draft' }, { $set: { status: 'sending' } }, { new: true }).lean();
     if (!claimed) throw new HttpError(409, 'Someone else is sending this query.');
     // The signature is the sender's, whoever drafted it, then the company's name from the settings.
-    const text = assembleEmail({ greeting: claimed.draft.greeting || greetingFor(claimed.facts), body: claimed.draft.body }, { name: actor.name, company: buyer });
+    const text = assembleEmail({ greeting: claimed.draft.greeting || greetingFor(claimed.facts), body: claimed.draft.body }, { name: signAs || actor.name, company: buyer });
     let result;
     try {
       result = await delivery.deliver({ to: claimed.to, subject: claimed.draft.subject, text, replyTo: await replyTo() });
@@ -277,6 +286,63 @@ export function createSupplierDisputes({ delivery, buyer, policy, llm = () => ({
     return sent;
   }
 
+  /**
+   * The agent's one reminder for a query it sent, when the supplier has not replied: to the
+   * same address, quoting the first email. Only once per query (compare-and-set on `reminder`).
+   */
+  // `at`: when it is sent (the tick's time).
+  async function sendReminder(id, actor, { signAs = null, intro, at = new Date() } = {}) {
+    requireActor(actor, ...DISPUTE_ROLES);
+    const d = await load(id);
+    const claimed = await SupplierDispute.findOneAndUpdate({ _id: d._id, status: 'sent', reminder: null }, { $set: { reminder: { sending: true } } }, { new: true }).lean();
+    if (!claimed) throw new HttpError(409, 'A reminder was already sent for this query, or it is no longer waiting for a reply.');
+    const subject = `Reminder: ${claimed.sentEmail?.subject || claimed.draft.subject}`.slice(0, SUBJECT_MAX);
+    const body = [intro, '', '----- Our email -----', claimed.sentEmail?.text || claimed.draft.body].join('\n');
+    const text = assembleEmail({ greeting: claimed.draft.greeting || greetingFor(claimed.facts), body }, { name: signAs || actor.name, company: buyer });
+    let result;
+    try {
+      result = await delivery.deliver({ to: claimed.to, subject, text, replyTo: await replyTo() });
+    } catch (err) {
+      await SupplierDispute.updateOne({ _id: d._id }, { $set: { reminder: null } });
+      throw new HttpError(502, `The reminder could not be sent: ${err?.message || 'unknown error'}.`);
+    }
+    const message = await OutboxMessage.findOneAndUpdate(
+      { dedupKey: `dispute-reminder:${d._id}` },
+      {
+        $setOnInsert: {
+          kind: 'supplier_dispute',
+          invoiceId: d.invoiceId,
+          dedupKey: `dispute-reminder:${d._id}`,
+          to: claimed.to,
+          subject,
+          body: text,
+          status: 'sent',
+          sentAt: at,
+          sentBy: actor.name,
+          sentById: String(actor.id),
+          delivery: result,
+        },
+      },
+      { upsert: true, new: true },
+    ).lean();
+    const saved = await SupplierDispute.findOneAndUpdate(
+      { _id: d._id },
+      { $set: { reminder: { sentAt: at, outboxMessageId: message._id, delivery: { mode: result.mode, deliveredTo: result.deliveredTo, redirected: result.redirected } } } },
+      { new: true },
+    ).lean();
+    await recordAudit({
+      subjectKind: 'supplier_dispute',
+      subjectId: d._id,
+      actor: actor.name,
+      actorId: actor.id,
+      action: 'dispute_reminder_sent',
+      from: 'sent',
+      to: 'sent',
+      detail: `Invoice ${d.invoiceNumber || '(no number)'}: reminder ${result.mode === 'live' ? `emailed to ${result.deliveredTo}` : result.mode === 'test_recipient' ? 'sent to the test recipient' : 'kept in the simulated outbox; not emailed'}.`,
+    });
+    return saved;
+  }
+
   /** A person discards a draft, with a note. */
   async function discardDispute(id, reason, actor) {
     requireActor(actor, ...DISPUTE_ROLES);
@@ -327,5 +393,5 @@ export function createSupplierDisputes({ delivery, buyer, policy, llm = () => ({
     return done;
   }
 
-  return { listDisputes, draftDispute, editDispute, sendDispute, discardDispute, resolveDispute, factsFor };
+  return { listDisputes, draftDispute, editDispute, sendDispute, sendReminder, discardDispute, resolveDispute, factsFor };
 }

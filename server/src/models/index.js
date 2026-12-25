@@ -68,6 +68,12 @@ export const PolicySettings = model(
       confidenceFloor: { type: Number, required: true },
       // Not required: a settings document from before this setting existed reads as the default (on).
       requireDeliverySlip: { type: Boolean },
+      // The agent's automations (services/automation.js). Not required, as above: missing reads as the default.
+      autoSchedulePayments: { type: Boolean },
+      autoRejectDuplicates: { type: Boolean },
+      autoSupplierQueries: { type: Boolean },
+      autoRecheck: { type: Boolean },
+      autoRejectUnmatched: { type: Boolean },
       version: { type: Number, required: true, default: 1 },
       updatedBy: { id: { type: String, default: null }, name: { type: String, default: null } },
       updatedAt: { type: Date, default: null },
@@ -209,6 +215,9 @@ const invoiceSchema = new Schema(
     paymentConfirmation: { type: Mixed, default: null },
     corrections: { type: [Mixed], default: [] }, // fields a reviewer corrected: { field, from, to, by, note, at }. Append only.
     events: { type: [Mixed], default: [] }, // status history: { at, actor, action, from, to, reason }. Append only.
+    // What the agent did on its own (services/automation.js): { done: [{ kind, text, at, link }], queried: [problem],
+    // scheduleProblem: { code, reason, at } while it could not schedule the payment, duplicateOf: { id, invoiceNumber } }.
+    automation: { type: Mixed, default: null },
   },
   { timestamps: STAMPED, minimize: false },
 );
@@ -562,7 +571,8 @@ export const VendorQuery = model(
 const outboxSchema = new Schema(
   {
     // supplier_dispute: a query about an invoice's variance, written when a person sends it (services/supplierDisputes.js).
-    kind: { type: String, enum: ['query_reply', 'payment_success', 'payment_processing', 'payment_failed', 'supplier_dispute'], default: 'query_reply' },
+    // unmatched_reply: the agent's one reply to the sender of an emailed invoice it rejected as unmatched (services/automation.js).
+    kind: { type: String, enum: ['query_reply', 'payment_success', 'payment_processing', 'payment_failed', 'supplier_dispute', 'unmatched_reply'], default: 'query_reply' },
     queryId: {
       type: Schema.Types.ObjectId,
       ref: 'VendorQuery',
@@ -624,6 +634,12 @@ const disputeSchema = new Schema(
     delivery: { type: Mixed, default: null }, // { mode, intendedTo, deliveredTo, redirected, at }
     discarded: { type: Mixed, default: null }, // { by, at, note }
     resolution: { type: Mixed, default: null }, // { outcome, note, by, at }
+    // Sent by the agent on its own (services/automation.js): the problems it asked about, its one
+    // reminder after 5 business days without a reply, and when it handed the invoice to a person.
+    byAgent: { type: Boolean, default: false },
+    problems: { type: [String], default: undefined },
+    reminder: { type: Mixed, default: null }, // { sentAt, outboxMessageId, delivery }
+    escalated: { type: Mixed, default: null }, // { at, reason }
   },
   { timestamps: true, minimize: false },
 );

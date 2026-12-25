@@ -110,66 +110,142 @@ function Figure({ f }) {
   );
 }
 
-export function Decisions({ rows, onReview, onReviewAll }) {
+/**
+ * How the decisions table is split. Approvers: "Ready to approve" first (the agent found
+ * nothing: their main task), then the ones that need a look. Everyone else: one list.
+ */
+export function decisionGroups(rows = [], user = null) {
+  if (!hasRole(user, 'approver')) return [{ key: 'all', title: 'Decisions waiting for you', rows }];
+  const ready = rows.filter((r) => r.found?.tone === 'ready');
+  const look = rows.filter((r) => r.found?.tone !== 'ready');
+  return [
+    { key: 'ready', title: `Ready to approve${ready.length ? ` (${ready.length})` : ''}`, rows: ready, empty: 'Nothing is ready to approve right now.' },
+    ...(look.length ? [{ key: 'look', title: `Needs a look first (${look.length})`, rows: look }] : []),
+  ];
+}
+
+export function Decisions({ rows, user = null, onReview, onReviewAll }) {
+  const groups = decisionGroups(rows, user);
   return h(
     'section',
     { className: 'cc-card cc-decisions', 'aria-labelledby': 'cc-decisions-title' },
     h(
       'div',
       { className: 'cc-card-head' },
-      h('h2', { id: 'cc-decisions-title' }, 'Decisions waiting for you'),
+      h('h2', { id: 'cc-decisions-title' }, groups[0].title),
       rows.length ? h('button', { type: 'button', className: 'cc-link', onClick: onReviewAll }, 'Review all in order') : null,
     ),
     rows.length
-      ? h(
-          'div',
-          { className: 'cc-table-wrap' },
+      ? groups.map((g, i) =>
           h(
-            'table',
-            { className: 'cc-table' },
+            React.Fragment,
+            { key: g.key },
+            i > 0 ? h('h3', { className: 'cc-subhead', 'data-group': g.key }, g.title) : null,
+            g.rows.length ? h(DecisionTable, { rows: g.rows, onReview, group: g.key }) : h('p', { className: 'cc-muted', 'data-group': g.key }, g.empty),
+          ),
+        )
+      : h('p', { className: 'cc-empty', role: 'status' }, 'All clear: nothing is waiting for your decision.'),
+  );
+}
+
+function DecisionTable({ rows, onReview, group }) {
+  return h(
+    'div',
+    { className: 'cc-table-wrap', 'data-group': group },
+    h(
+      'table',
+      { className: 'cc-table' },
+      h(
+        'thead',
+        null,
+        h(
+          'tr',
+          null,
+          h('th', { scope: 'col' }, 'Invoice'),
+          h('th', { scope: 'col' }, 'Supplier'),
+          h('th', { scope: 'col', className: 'cc-num' }, 'Amount'),
+          h('th', { scope: 'col' }, 'What the agent found'),
+          h('th', { scope: 'col' }, h('span', { className: 'sr-only' }, 'Action')),
+        ),
+      ),
+      h(
+        'tbody',
+        null,
+        rows.map((r) =>
+          h(
+            'tr',
+            { key: r.id, 'data-invoice': r.invoiceNumber || r.id },
+            h('td', { className: 'cc-strong' }, r.invoiceNumber || 'No number'),
+            h('td', null, r.supplier || 'Unknown supplier'),
+            h('td', { className: 'cc-num' }, money(r.amount, r.currency)),
             h(
-              'thead',
+              'td',
               null,
-              h(
-                'tr',
-                null,
-                h('th', { scope: 'col' }, 'Invoice'),
-                h('th', { scope: 'col' }, 'Supplier'),
-                h('th', { scope: 'col', className: 'cc-num' }, 'Amount'),
-                h('th', { scope: 'col' }, 'What the agent found'),
-                h('th', { scope: 'col' }, h('span', { className: 'sr-only' }, 'Action')),
-              ),
+              h('span', { className: `cc-chip cc-chip-${r.found.tone}` }, r.found.label, r.found.more ? h('span', { className: 'cc-chip-more' }, ` +${r.found.more}`) : null),
             ),
             h(
-              'tbody',
-              null,
-              rows.map((r) =>
-                h(
-                  'tr',
-                  { key: r.id, 'data-invoice': r.invoiceNumber || r.id },
-                  h('td', { className: 'cc-strong' }, r.invoiceNumber || 'No number'),
-                  h('td', null, r.supplier || 'Unknown supplier'),
-                  h('td', { className: 'cc-num' }, money(r.amount, r.currency)),
-                  h(
-                    'td',
-                    null,
-                    h('span', { className: `cc-chip cc-chip-${r.found.tone}` }, r.found.label, r.found.more ? h('span', { className: 'cc-chip-more' }, ` +${r.found.more}`) : null),
-                  ),
-                  h(
-                    'td',
-                    { className: 'cc-action' },
-                    h(
-                      'button',
-                      { type: 'button', className: 'cc-btn cc-btn-small', onClick: () => onReview(r.id), 'aria-label': `Review ${r.invoiceNumber || 'invoice'}` },
-                      'Review',
-                    ),
-                  ),
-                ),
+              'td',
+              { className: 'cc-action' },
+              h('button', { type: 'button', className: 'cc-btn cc-btn-small', onClick: () => onReview(r.id), 'aria-label': `Review ${r.invoiceNumber || 'invoice'}` }, 'Review'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** The administrator's "Handled by the agent today" rows: [{ key, label, value }]. */
+export function agentTodayRows(t) {
+  if (!t) return [];
+  return [
+    { key: 'scheduled', label: 'Payments scheduled', value: t.scheduled },
+    { key: 'duplicates', label: 'Rejected as duplicates', value: t.duplicates },
+    { key: 'emailed', label: 'Suppliers emailed', value: t.emailed },
+    { key: 'released', label: 'Ready to approve after a re-check', value: t.released },
+    { key: 'unmatched', label: 'Rejected: no supplier or purchase order', value: t.unmatched },
+  ];
+}
+
+function AgentTodayCard({ today }) {
+  return h(
+    'section',
+    { className: 'cc-card cc-side cc-agent-today', 'aria-labelledby': 'cc-agent-title' },
+    h('h2', { id: 'cc-agent-title' }, 'Handled by the agent today'),
+    h(
+      'ul',
+      { className: 'cc-list' },
+      agentTodayRows(today).map((r) => h('li', { key: r.key, 'data-count': r.key }, h('span', null, r.label), h('strong', { className: 'cc-list-right' }, String(r.value)))),
+    ),
+    h('p', { className: 'cc-muted' }, 'Every one is in the audit trail as done by “Agent”, and on the invoice.'),
+  );
+}
+
+function UnscheduledCard({ items, onReview }) {
+  return h(
+    'section',
+    { className: 'cc-card cc-side cc-unscheduled', 'aria-labelledby': 'cc-unscheduled-title' },
+    h('h2', { id: 'cc-unscheduled-title' }, 'Payments the agent couldn’t schedule'),
+    items.length
+      ? h(
+          'ul',
+          { className: 'cc-list' },
+          items.map((i) =>
+            h(
+              'li',
+              { key: i.id, 'data-invoice': i.invoiceNumber || i.id },
+              h('span', null, h('strong', null, i.invoiceNumber || 'Invoice'), ` ${i.supplier || ''}`, h('br'), h('span', { className: 'cc-muted' }, i.reason)),
+              h(
+                'span',
+                { className: 'cc-list-right' },
+                money(i.amount, i.currency),
+                h('br'),
+                h('button', { type: 'button', className: 'cc-link', onClick: () => onReview(i.id, 'invoice') }, 'Open'),
               ),
             ),
           ),
         )
-      : h('p', { className: 'cc-empty', role: 'status' }, 'All clear: nothing is waiting for your decision.'),
+      : h('p', { className: 'cc-muted' }, 'None: every approved payment the agent tried was scheduled.'),
   );
 }
 
@@ -262,7 +338,8 @@ function OtherTasks({ tasks, onOpen }) {
 
 /**
  * The dashboard. onReview(id), onReviewAll(), onAdd(), onMailbox(), onOpen(card)
- * (a task beyond invoices), onBank() (the bank statement card).
+ * (a task beyond invoices), onBank() (the bank statement card), onOpenInvoice(id) (an
+ * invoice's page: the administrator's "Payments the agent couldn't schedule").
  */
 export function Dashboard({
   data,
@@ -274,6 +351,7 @@ export function Dashboard({
   onMailbox = () => {},
   onOpen = () => {},
   onBank = () => {},
+  onOpenInvoice = () => {},
 }) {
   const d = data?.dashboard;
   if (!d) return h('p', { className: 'hint' }, 'Loading your dashboard…');
@@ -300,10 +378,12 @@ export function Dashboard({
     h(
       'div',
       { className: 'cc-columns' },
-      h(Decisions, { rows: d.decisions, onReview, onReviewAll }),
+      h(Decisions, { rows: d.decisions, user, onReview, onReviewAll }),
       h(
         'aside',
         { className: 'cc-aside' },
+        d.agentToday ? h(AgentTodayCard, { today: d.agentToday }) : null,
+        d.unscheduled ? h(UnscheduledCard, { items: d.unscheduled, onReview: onOpenInvoice }) : null,
         h(OtherTasks, { tasks: otherTasks(data), onOpen }),
         h(ProblemsByValue, { byType: d.problems.byType }),
         d.bank ? h(BankCard, { bank: d.bank, onOpen: onBank }) : null,

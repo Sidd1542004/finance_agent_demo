@@ -39,13 +39,29 @@ test('three settings with their limits and the delivery-slip switch; the documen
       ['priceTolerancePct', 0, 10, 0.5],
       ['confidenceFloor', 50, 100, 1],
       ['requireDeliverySlip', undefined, undefined, undefined],
+      // What the agent does on its own (switches; off in the tests: test-support/isolate.js AGENT_AUTOMATION=off).
+      ['autoSchedulePayments', undefined, undefined, undefined],
+      ['autoRejectDuplicates', undefined, undefined, undefined],
+      ['autoSupplierQueries', undefined, undefined, undefined],
+      ['autoRecheck', undefined, undefined, undefined],
+      ['autoRejectUnmatched', undefined, undefined, undefined],
     ],
   );
   const res = await reviewer.get('/api/settings/policy');
   assert.equal(res.status, 200, 'any signed-in role reads them');
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.equal(res.data.version, 1);
-  assert.deepEqual(Object.fromEntries(res.data.fields.map((f) => [f.key, f.value])), { matchThreshold: 99, priceTolerancePct: 2, confidenceFloor: 99, requireDeliverySlip: true });
+  assert.deepEqual(Object.fromEntries(res.data.fields.map((f) => [f.key, f.value])), {
+    matchThreshold: 99,
+    priceTolerancePct: 2,
+    confidenceFloor: 99,
+    requireDeliverySlip: true,
+    autoSchedulePayments: false,
+    autoRejectDuplicates: false,
+    autoSupplierQueries: false,
+    autoRecheck: false,
+    autoRejectUnmatched: false,
+  });
   const doc = await PolicySettings.findById('policy').lean();
   assert.deepEqual([doc.matchThreshold, doc.priceTolerancePct, doc.confidenceFloor, doc.version], [99, 2, 99, 1]);
   assert.equal(doc.updatedBy.id, 'system:defaults');
@@ -95,7 +111,18 @@ test('a new threshold applies to invoices processed after the save, not to exist
   assert.equal(before.status, 201, JSON.stringify(before.data));
   existingId = before.data.invoice._id;
   assert.equal(score(before.data.invoice).status, 'fail', '95% is below 99%');
-  assert.deepEqual((await latestRun(existingId)).policy, { matchThreshold: 99, priceTolerancePct: 2, confidenceFloor: 99, requireDeliverySlip: true, version: 1 });
+  assert.deepEqual((await latestRun(existingId)).policy, {
+    matchThreshold: 99,
+    priceTolerancePct: 2,
+    confidenceFloor: 99,
+    requireDeliverySlip: true,
+    autoSchedulePayments: false,
+    autoRejectDuplicates: false,
+    autoSupplierQueries: false,
+    autoRecheck: false,
+    autoRejectUnmatched: false,
+    version: 1,
+  });
 
   const saved = await put(admin, { matchThreshold: 95, confidenceFloor: 90, expectedVersion: 1, reason: 'Client trial: 95% for October.' });
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
@@ -123,7 +150,18 @@ test('a new threshold applies to invoices processed after the save, not to exist
   assert.equal(score(after.data.invoice).status, 'pass', '95% meets 95%');
   assert.equal(after.data.invoice.status, 'under_review', 'only eligible for approval');
   assert.equal(after.data.invoice.approval, null);
-  assert.deepEqual(after.data.run.policy, { matchThreshold: 95, priceTolerancePct: 2, confidenceFloor: 90, requireDeliverySlip: true, version: 2 });
+  assert.deepEqual(after.data.run.policy, {
+    matchThreshold: 95,
+    priceTolerancePct: 2,
+    confidenceFloor: 90,
+    requireDeliverySlip: true,
+    autoSchedulePayments: false,
+    autoRejectDuplicates: false,
+    autoSupplierQueries: false,
+    autoRecheck: false,
+    autoRejectUnmatched: false,
+    version: 2,
+  });
 
   // The dashboard's status shows the live values.
   const status = (await reviewer.get('/api/status')).data;

@@ -40,6 +40,8 @@ export const TEST_SETTINGS = Object.freeze({
   APPROVERS: '',
   PAYERS: '',
   SEGREGATE_DUTIES: 'false',
+  // The agent's automations start off in the tests; the tests of each automation switch it on in Settings.
+  AGENT_AUTOMATION: 'off',
   COMPANY_NAME: '',
   MATCH_THRESHOLD: '',
   MIN_CONFIDENCE: '',

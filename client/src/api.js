@@ -83,6 +83,10 @@ export const api = {
   // Simple mode: the signed-in person's tasks, briefing and month; one invoice's state in plain words.
   myTasks: () => request('/my-tasks'),
   invoiceState: (id) => request(`/invoices/${id}/state`),
+  // A delivery slip that arrived (reviewers): { poNumber, receivedOn, lines: [{ sku, qty }] }. The agent checks the waiting invoices again.
+  recordGoodsReceipt: (body) => request('/goods-receipts', json(body)),
+  // Administrators: what the agent did on its own today, the payments it could not schedule, its switches.
+  automation: () => request('/automation'),
 
   // The assistant (any role): a question, or a choice from its options. Read-only.
   ask: (body) => request('/orchestrator/ask', json(body)),

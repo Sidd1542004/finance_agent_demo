@@ -3663,3 +3663,45 @@ label.browse-filters {
     align-items: flex-end;
   }
 }
+
+/* What the agent did on its own (simple/agentDone.js): on the invoice, in Simple and Full view. */
+.agent-done {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--navy);
+  border-radius: var(--r);
+  background: var(--bg-alt);
+}
+.agent-done-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: var(--ink);
+}
+.agent-done-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink);
+}
+.agent-done-list li + li {
+  margin-top: 4px;
+}
+.agent-done-link {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* The approver's dashboard: "Ready to approve" first, then what needs a look. */
+.cc-subhead {
+  margin: 18px 0 8px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+/* Settings: the agent's automations under their own heading. */
+.policy-group h3 {
+  margin: 8px 0 4px;
+  font-size: 16px;
+  color: var(--ink);
+}

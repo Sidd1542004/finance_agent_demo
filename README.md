@@ -358,9 +358,9 @@ six steps:
 
 ### Who approves invoices
 
-People do. The agent never approves an invoice and never creates a payment, whatever the
-score or reading confidence. **A 99% match score means eligible for approval review, not
-approval or payment.** See
+People do. The agent never approves an invoice, whatever the score or reading confidence.
+**A 99% match score means eligible for approval review, not approval.** Once an approver has
+approved it, the agent schedules the payment (see "What the agent does on its own" below). See
 "Invoice validation and PO matching" below for the score, the statuses and the actions.
 
 ### Design decisions worth knowing
@@ -384,7 +384,28 @@ approval or payment.** See
   lines a person has to look at, and nothing acts on it.
 - **Failures escalate.** If any step throws (Groq is down, a file cannot be read), the
   remaining work is skipped, nothing is paid or sent, and the item is flagged.
-- **The agent never approves, rejects or pays an invoice.** Missing information (for example no ABN) sends it to Needs Review, never to Rejected.
+- **The agent never approves an invoice.** Missing information (for example no ABN) sends it to Needs Review. The agent rejects only by the fixed rules below, each one an administrator can switch off.
+
+### What the agent does on its own
+
+Five settings in **Settings → What the agent does on its own** (all on by default; `AGENT_AUTOMATION=off`
+starts them off). Each action goes through the same action rules as a person's (roles, notes, the
+status check), is in the audit trail as done by **Agent**, and is on the invoice as "Done by the agent: …".
+The agent cannot approve (`AGENT_NEVER`), and never changes bank details.
+
+| Setting | What the agent does |
+| --- | --- |
+| `autoSchedulePayments` | After an approval, schedules the payment by EFT for the next payment slot, only with verified bank details and enough available balance after what is already scheduled. Otherwise it lists it under "Payments the agent couldn't schedule" (administrators) with the reason. A payer can cancel or reschedule until the bank run sends it. |
+| `autoRejectDuplicates` | Rejects an invoice with the same supplier and invoice number, or an identical document, as one already received (not rejected, cancelled or failed), with a link to the original. Look-alikes (amount and date) and the same PO alone stay with a person. A delivery slip already fully billed by another invoice: held, and the supplier asked which invoice applies. |
+| `autoSupplierQueries` | For wrong GST, billed more than delivered, a price above the PO and the fully billed slip: sends the drafted query to the supplier's address on file (never one from the invoice), puts the invoice On Hold, at most once per invoice per problem. One reminder after 5 business days without a reply (the daily cron), then it goes to a person. |
+| `autoRecheck` | When a delivery slip (reviewers: the invoice page's "Record the delivery slip", `POST /api/goods-receipts`) or a purchase order (administrators, `POST /api/purchase-orders`) is added, checks the held and Needs Review invoices that use it again; if they now pass, they go to Under Review (ready to approve), never to Approved. |
+| `autoRejectUnmatched` | Rejects an invoice with neither a known supplier nor a purchase order match. If it came by email, replies once to the sender (at most one reply per sender per day, never to no-reply addresses), asking them to resend quoting the PO number, with no invoice details. An administrator can reopen it. |
+
+The agent acts only on readings it trusts: when the AI reader failed, the invoice was read from an
+image, it may not be an invoice, or the reading is below the confidence floor, it rejects only an
+identical document and emails nobody. Approving, bank-detail changes, supplier emails about bank
+details, statement lines it can't match, supplier replies and anything a rule can't decide stay with
+people. Administrators see **Handled by the agent today** on the dashboard (`GET /api/automation`).
 - **Part approvals follow through.** Approving the received quantity only approves the lower
   amount, the payment is scheduled for it, the bank match expects that amount, and a supplier who asks is told the invoice
   was approved for the quantity received.

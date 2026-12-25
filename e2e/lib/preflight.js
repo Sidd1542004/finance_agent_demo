@@ -14,6 +14,9 @@
 
 import { baseProblem, accounts, extraHeaders, httpCredentials, refusal } from './env.js';
 
+/** The five automation switches in Settings (server/src/services/policySettings.js AUTOMATION_KEYS). */
+export const AUTOMATION_KEYS = ['autoSchedulePayments', 'autoRejectDuplicates', 'autoSupplierQueries', 'autoRecheck', 'autoRejectUnmatched'];
+
 const refuse = (reason) => {
   throw refusal(reason);
 };
@@ -115,5 +118,23 @@ export default async function preflight() {
       'this server does not allow Load demo month: it is a Production deployment (VERCEL_ENV or APP_ENV is production) or DEMO_MODE is off. The rehearsal deletes everything, so it only runs on a demo deployment.',
     );
   process.env.REHEARSAL_AI = s.reader?.mode === 'groq' ? 'on' : 'off';
-  console.log(`Rehearsing ${origin} (demo mode, AI reader ${process.env.REHEARSAL_AI}).`);
+  // What the agent does on its own (Settings): all five switches on, all off, or a mix. And whether its readings
+  // are trusted enough for it to act: the AI reader is on, or the confidence floor is at or under 90%.
+  const policy = await call('GET', '/api/settings/policy');
+  let fields = [];
+  try {
+    fields = policy.res.ok ? policy.json().fields || [] : [];
+  } catch {
+    fields = [];
+  }
+  const value = (key) => fields.find((f) => f.key === key)?.value;
+  const switches = AUTOMATION_KEYS.map(value);
+  process.env.REHEARSAL_AUTOMATION = switches.every((v) => v === true) ? 'on' : switches.every((v) => v !== true) ? 'off' : 'mixed';
+  const floor = Number(value('confidenceFloor'));
+  process.env.REHEARSAL_TRUSTED = process.env.REHEARSAL_AI === 'on' || (Number.isFinite(floor) && floor <= 90) ? 'yes' : 'no';
+  if (process.env.REHEARSAL_AUTOMATION === 'mixed')
+    refuse("some of the agent's automations are on and some off (Settings). Turn them all on or all off: the rehearsal expects one or the other.");
+  console.log(
+    `Rehearsing ${origin} (demo mode, AI reader ${process.env.REHEARSAL_AI}, agent automations ${process.env.REHEARSAL_AUTOMATION}, readings ${process.env.REHEARSAL_TRUSTED === 'yes' ? 'trusted' : 'not trusted'}).`,
+  );
 }

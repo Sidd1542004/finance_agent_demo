@@ -115,6 +115,7 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
         onMailbox={() => go({ screen: 'add', source: 'mailbox' })}
         onOpen={openCard}
         onBank={() => go({ screen: 'reconcile' })}
+        onOpenInvoice={(id) => go({ screen: 'invoice', id })}
       />
     );
 

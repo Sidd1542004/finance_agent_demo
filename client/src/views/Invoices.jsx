@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AgentDone, scheduleProblemText } from '../simple/agentDone.js';
 import { api } from '../api.js';
 import {
   money,
@@ -544,6 +545,13 @@ function Detail({ data, fresh, busy, onAct, user, onReload, onError }) {
       <Rail steps={steps} fresh={fresh} />
 
       <Outcome invoice={invoice} payment={payment} />
+
+      {scheduleProblemText(invoice) && (
+        <p className="banner" role="note">
+          {scheduleProblemText(invoice)}
+        </p>
+      )}
+      <AgentDone invoice={invoice} />
 
       <Actions data={data} busy={busy} onAct={onAct} user={user} />
 

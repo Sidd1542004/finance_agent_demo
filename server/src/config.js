@@ -196,6 +196,13 @@ export const config = {
     // Goods invoiced against a PO with no delivery slip (goods receipt) go to Needs Review and cannot be
     // approved (matching.js). An administrator can switch it off in Settings (services/policySettings.js).
     requireDeliverySlip: true,
+    // What the agent does on its own (services/automation.js), each an administrator's switch in
+    // Settings, on by default. AGENT_AUTOMATION=off makes "off" the default instead (the tests do).
+    autoSchedulePayments: process.env.AGENT_AUTOMATION !== 'off',
+    autoRejectDuplicates: process.env.AGENT_AUTOMATION !== 'off',
+    autoSupplierQueries: process.env.AGENT_AUTOMATION !== 'off',
+    autoRecheck: process.env.AGENT_AUTOMATION !== 'off',
+    autoRejectUnmatched: process.env.AGENT_AUTOMATION !== 'off',
   },
 
   // Automatic invoice ingestion from a mailbox (see docs/ingestion.md). Off
