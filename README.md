@@ -200,14 +200,14 @@ usual user rules) or decline it. On approval the person is emailed (the simulate
 Production); the email never contains the password, which the administrator gives them another way.
 Every step is in the audit log.
 
-**Temporary passwords.** A password an administrator sets, approving a request or resetting
-someone's password, is temporary. At the next sign-in the person must choose their own (**Choose
+**Temporary passwords.** A password an administrator sets, adding a user in Admin > Users,
+approving a request or resetting someone's password, is temporary. At the next sign-in the person must choose their own (**Choose
 your password**) before anything else: until then every role-checked route answers 403 with
 `code: password_change_required`, and only `/api/auth/me`, `/api/auth/password` and sign-out work.
 Unused, it stops working after 72 hours, and the administrator sets a new one (the Users table
-says when it has expired). Audited: `temporary_password_set` (approval), `password_reset`,
-`temporary_password_replaced` and `temporary_password_expired`. An account an administrator adds
-directly in Admin > Users keeps the password it was given.
+says when it has expired). Audited: `temporary_password_set` (new user or approval), `password_reset`,
+`temporary_password_replaced` and `temporary_password_expired`. The only exception is the
+`create-admin` script, whose administrator keeps the password given on the command line.
 
 ## Simple mode: the frame and Home
 

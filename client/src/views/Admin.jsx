@@ -241,7 +241,7 @@ function Users({ users, me, busy, act }) {
         </div>
         <div>
           <label className="field-label" htmlFor="nu-pw">
-            Temporary password (12+ characters)
+            Temporary password (12+ characters; they choose their own at first sign-in, and it expires after 72 hours unused)
           </label>
           <input id="nu-pw" type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         </div>

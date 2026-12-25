@@ -1,11 +1,18 @@
-// A password an administrator sets is temporary: approving an access request, or resetting
-// someone's password. At the next sign-in the person must choose their own before anything
-// else works; unused, it stops working after 72 hours (an administrator can set a new one).
+// A password an administrator sets is temporary: adding a user in Admin > Users, approving an
+// access request, or resetting someone's password (the create-admin script is the only
+// exception). At the next sign-in the person must choose their own before anything else works; unused, it stops working after 72 hours (an administrator can set a new one).
 // Each step is audited.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startApp, PASSWORD, PEOPLE } from '../test-support/app.js';
+
+const run = promisify(execFile);
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 const t = await startApp();
 test.after(t.stop);
@@ -123,8 +130,46 @@ test('an administrator with a temporary password reaches no administrator route 
   assert.equal((await c.post('/api/auth/logout', {})).status, 200);
 });
 
-test('an account the administrator adds directly keeps the password it was given (unchanged rule)', async () => {
-  const res = await admin.post('/api/admin/users', { email: 'direct@test.example', name: 'Dee Direct', password: PASSWORD, roles: ['payer'] });
-  assert.equal(res.data.mustChangePassword, false);
-  assert.equal((await signIn('direct@test.example', PASSWORD)).res.data.user.mustChangePassword, false);
+test('a user the administrator adds in Admin > Users gets a temporary password too: audited, 72 hours, chosen at first sign-in', async () => {
+  const res = await admin.post('/api/admin/users', { email: 'direct@test.example', name: 'Dee Direct', password: TEMP, roles: ['payer'] });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  assert.equal(res.data.mustChangePassword, true);
+  const stored = await User.findOne({ email: 'direct@test.example' }).lean();
+  const hours = (stored.temporaryPasswordExpiresAt - Date.now()) / 3600000;
+  assert.ok(hours > TEMPORARY_PASSWORD_HOURS - 0.1 && hours <= TEMPORARY_PASSWORD_HOURS, `expires in ${hours} h`);
+  const set = await AuditEvent.findOne({ action: 'temporary_password_set', subjectId: res.data.id }).lean();
+  assert.ok(set, 'audited');
+  assert.equal(set.actor, PEOPLE.admin.name);
+  const listed = (await admin.get('/api/admin/users')).data.items.find((u) => u.email === 'direct@test.example');
+  assert.equal(listed.temporaryPasswordExpired, false);
+  assert.ok(listed.temporaryPasswordExpiresAt);
+
+  const { c, res: login } = await signIn('direct@test.example', TEMP);
+  assert.equal(login.data.user.mustChangePassword, true);
+  assert.ok(blocked(await c.get('/api/payments')));
+  const changed = await c.post('/api/auth/password', { currentPassword: TEMP, newPassword: OWN });
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  assert.equal((await c.get('/api/payments')).status, 200);
+
+  // Unused for 72 hours: refused, and the administrator sets a new one.
+  await admin.post('/api/admin/users', { email: 'late@test.example', name: 'Lee Late', password: TEMP, roles: ['reviewer'] });
+  await User.updateOne({ email: 'late@test.example' }, { temporaryPasswordExpiresAt: new Date(Date.now() - 1000) });
+  const late = await signIn('late@test.example', TEMP);
+  assert.equal(late.res.status, 401);
+  assert.equal(late.res.data.error, TEMPORARY_EXPIRED);
+});
+
+test('the create-admin script is the only exception: its administrator keeps the password given', async () => {
+  const env = { ...process.env, ADMIN_PASSWORD: OWN };
+  const { stdout } = await run(process.execPath, [path.join(here, '../src/scripts/create-admin.js'), '--email', 'cli@test.example', '--name', 'Cleo Cli'], {
+    env,
+    cwd: path.join(here, '..'),
+  });
+  assert.match(stdout, /Administrator created: Cleo Cli/);
+  const stored = await User.findOne({ email: 'cli@test.example' }).lean();
+  assert.equal(Boolean(stored.temporaryPassword), false);
+  const { c, res } = await signIn('cli@test.example', OWN);
+  assert.equal(res.status, 200);
+  assert.equal(res.data.user.mustChangePassword, false);
+  assert.equal((await c.get('/api/admin/users')).status, 200);
 });

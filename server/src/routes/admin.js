@@ -26,7 +26,8 @@ export function createAdminRouter() {
     '/users',
     wrap(async (req, res) => {
       const { email, name, password, roles } = req.body || {};
-      res.status(201).json(await createUser({ email, name, password, roles: roles || [] }, req.user));
+      // Always temporary: the person chooses their own password at first sign-in (only the create-admin script makes a lasting one).
+      res.status(201).json(await createUser({ email, name, password, roles: roles || [], temporary: true }, req.user));
     }),
   );
 

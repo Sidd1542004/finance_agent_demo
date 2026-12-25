@@ -43,7 +43,8 @@ export function cleanRoles(roles) {
 const actorOf = (by) => ({ actor: by.name, actorId: by.id });
 
 // `by`: an authenticated administrator, or SETUP_ACTOR / COMMAND_LINE_ACTOR.
-// `temporary`: the password is temporary (an approved access request): the person chooses
+// `temporary`: the password is temporary (Admin > Users and approved access requests; not the
+// create-admin script): the person chooses
 // their own at first sign-in, and it expires after TEMPORARY_PASSWORD_HOURS unused.
 export async function createUser({ email, name, password, roles = [], temporary = false }, by) {
   requireActor(by, 'admin');
