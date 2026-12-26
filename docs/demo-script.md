@@ -18,7 +18,7 @@ errors, and `e2e/` rehearses it with the automations on or off (it reads which f
 4. **Three windows that don't share a sign-in.** Windows of the same browser share the session, so
    use, for example, Chrome, a Chrome incognito window and Edge (or three Chrome profiles). Sign in
    as Rita, Priya and Sam, one per window. Each lands on **Simple** mode, "What needs you today".
-5. **The agent's automations.** Ada: **Full view → Settings → What the agent does on its own**.
+5. **The agent's automations.** Ada: **Full view → Settings → Agent automations** (the summary at the top says how many are on).
    All five are on by default (schedule approved payments, reject duplicates, email the supplier,
    check again when a slip or PO arrives, reject invoices with no supplier and no PO). This script
    is the flow with all five on and the AI reader on (a Groq key is set).

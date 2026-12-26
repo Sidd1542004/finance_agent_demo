@@ -364,7 +364,7 @@ confidence. With the default 99% minimum reading confidence, an invoice read wit
 (always the case without a Groq key: the basic reader is at most 90% confident) also fails
 "Invoice was read with enough confidence" and goes to **Needs Review** first; approving it
 then needs a note. To demo the statuses above without a Groq key, lower **Minimum invoice
-reading confidence** to 90% under Admin > Agent policy, then process the samples again.
+reading confidence** to 90% under Settings > Invoice checks, then process the samples again.
 
 **2. Supplier emails.** Process each sample.
 
@@ -432,7 +432,7 @@ approved it, the agent schedules the payment (see "What the agent does on its ow
 
 ### What the agent does on its own
 
-Five settings in **Settings → What the agent does on its own** (all on by default; `AGENT_AUTOMATION=off`
+Five settings in **Settings → Agent automations** (all on by default; `AGENT_AUTOMATION=off`
 starts them off). Each action goes through the same action rules as a person's (roles, notes, the
 status check), is in the audit trail as done by **Agent**, and is on the invoice as "Done by the agent: …".
 The agent cannot approve (`AGENT_NEVER`), and never changes bank details.
@@ -524,6 +524,11 @@ variables are only the initial defaults, used to create it the first time it is 
   first, it is refused (409) and the screen reloads their values.
 - Every change is in the audit log (subject `settings`): each old and new value, who, and
   the reason. The Settings tab shows the latest changes.
+- The Settings tab, laid out: a summary at the top (automations on, the automatic payment
+  limit, the match and confidence thresholds), then two collapsible cards, **Invoice checks**
+  and **Agent automations** (which are open is remembered in the browser). Each setting has
+  one line of help, with the rest, its range and its default under **More**. The reason,
+  **Save** and **Undo changes** appear in a bar at the bottom once something has changed.
 - The values are laid over the same `config.policy` object the agents use, so there is
   one policy. Every warm instance re-reads them at most every 5 seconds; the instance that
   saved applies them at once. `GET /api/status` serves the live values and version.

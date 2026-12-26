@@ -4738,3 +4738,140 @@ textarea.signin-input {
     font-size: 26px;
   }
 }
+
+/* ---------- Full view > Settings: full width, a summary, cards in two columns, a save bar ---------- */
+.settings-page {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px;
+  display: grid;
+  gap: 16px;
+}
+.settings-page .panel {
+  margin: 0;
+}
+.settings-summary h2 {
+  margin-bottom: 4px;
+}
+.settings-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin: 12px 0 0;
+}
+.settings-facts > div {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 10px 12px;
+  background: var(--bg-alt);
+}
+.settings-facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.settings-facts dd {
+  margin: 2px 0 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+.settings-facts dd.hint {
+  font-family: var(--body);
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.settings-card > summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.settings-card > summary::-webkit-details-marker {
+  display: none;
+}
+.settings-card > summary h3 {
+  margin: 0;
+  font-size: 17px;
+  color: var(--ink);
+}
+.settings-card > summary h3::before {
+  content: '▸';
+  display: inline-block;
+  width: 1.1em;
+  transition: transform 0.15s;
+}
+.settings-card[open] > summary h3::before {
+  transform: rotate(90deg);
+}
+.settings-card[open] > summary {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+}
+.settings-card .policy-row {
+  margin: 14px 0;
+}
+.policy-help .hint {
+  margin: 4px 0 0;
+}
+.policy-more > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--link);
+  text-decoration: underline;
+  width: fit-content;
+}
+.settings-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--r) var(--r) 0 0;
+  box-shadow: 0 -4px 16px rgba(16, 32, 65, 0.12);
+  padding: 12px 16px;
+}
+.settings-savebar-count {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+  align-self: center;
+}
+.settings-savebar-reason {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.settings-savebar-reason input {
+  width: 100%;
+}
+.settings-savebar .decision-actions {
+  margin: 0;
+}
+.settings-savebar-problems {
+  flex-basis: 100%;
+  margin: 0;
+}
+@media (max-width: 980px) {
+  .settings-page {
+    padding: 16px;
+  }
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
