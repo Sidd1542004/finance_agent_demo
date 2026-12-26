@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { money, when, ROLE_LABEL } from '../format.js';
 import { useBusy } from '../shared.jsx';
+import { temporaryNote } from '../passwordForm.js';
 import Ingestion from './Ingestion.jsx';
 
 // Administrators: user accounts and roles, and the simulated bank's settings
@@ -19,13 +20,15 @@ const SCENARIO_LABEL = {
 
 export default function AdminView({ user, onError, onNotice, openInvoice }) {
   const [users, setUsers] = useState({ items: [], roles: [] });
+  const [requests, setRequests] = useState({ pending: [], decided: [], roles: [] });
   const [bank, setBank] = useState(null);
   const [suppliers, setSuppliers] = useState([]);
   const [busy, run] = useBusy(onError);
 
   const load = useCallback(async () => {
-    const [u, b, s] = await Promise.all([api.users(), api.simBankAdmin(), api.suppliers()]);
+    const [u, b, s, r] = await Promise.all([api.users(), api.simBankAdmin(), api.suppliers(), api.accessRequests()]);
     setUsers(u);
+    setRequests(r);
     setBank(b);
     setSuppliers(s.items);
   }, []);
@@ -42,10 +45,110 @@ export default function AdminView({ user, onError, onNotice, openInvoice }) {
 
   return (
     <div className="admin">
+      <AccessRequests requests={requests} busy={busy} act={act} onNotice={onNotice} />
       <Users users={users} me={user} busy={busy} act={act} />
       {bank && <SimBank bank={bank} suppliers={suppliers} busy={busy} act={act} />}
       <Ingestion onError={onError} onNotice={onNotice} openInvoice={openInvoice} />
     </div>
+  );
+}
+
+// "Request access" from the sign-in page: nobody has an account or a role until approved here.
+function AccessRequests({ requests, busy, act, onNotice }) {
+  const [open, setOpen] = useState(null); // the request being approved: { id, roles, password }
+  const toggle = (list, role) => (list.includes(role) ? list.filter((r) => r !== role) : [...list, role]);
+  const working = Boolean(busy);
+  return (
+    <section className="panel access-requests" aria-labelledby="access-title">
+      <h2 id="access-title">Access requests{requests.pending.length ? ` (${requests.pending.length})` : ''}</h2>
+      <p className="hint">
+        People who used Request access on the sign-in page. Approving one creates their account with the roles you choose and a temporary first password you set; they are emailed
+        that they were approved (never the password: give it to them another way), choose their own password at first sign-in, and the temporary one stops working after 72 hours
+        unused. Declining makes no account.
+      </p>
+      {requests.pending.length === 0 ? (
+        <p className="hint" role="status">
+          No request is waiting.
+        </p>
+      ) : (
+        <ul className="access-list">
+          {requests.pending.map((r) => (
+            <li key={r.id} className="access-item" data-request={r.email}>
+              <div>
+                <strong>{r.name}</strong> {r.email}
+                <span className="hint"> asked {when(r.requestedAt)}</span>
+                {r.note ? <p className="access-note">“{r.note}”</p> : null}
+              </div>
+              {open?.id === r.id ? (
+                <div className="access-approve">
+                  <fieldset className="role-picks">
+                    <legend className="field-label">Roles for {r.name}</legend>
+                    {requests.roles.map((role) => (
+                      <label key={role}>
+                        <input type="checkbox" checked={open.roles.includes(role)} onChange={() => setOpen({ ...open, roles: toggle(open.roles, role) })} /> {ROLE_LABEL[role]}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <label className="field-label" htmlFor={`ar-pw-${r.id}`}>
+                    Temporary first password (12+ characters; they choose their own at first sign-in, and it expires after 72 hours unused)
+                  </label>
+                  <input id={`ar-pw-${r.id}`} type="password" autoComplete="new-password" value={open.password} onChange={(e) => setOpen({ ...open, password: e.target.value })} />
+                  <div className="decision-actions">
+                    <button
+                      className="btn btn-primary"
+                      disabled={working || !open.roles.length || open.password.length < 12}
+                      onClick={() =>
+                        act(`approve-${r.id}`, async () => {
+                          const res = await api.approveAccessRequest(r.id, { roles: open.roles, password: open.password });
+                          setOpen(null);
+                          onNotice(
+                            `${r.name} can sign in now. ${res.email?.status === 'sent' ? 'They were emailed that they were approved.' : 'The approval email was not sent: tell them yourself.'}`,
+                          );
+                        })
+                      }
+                    >
+                      Approve and create the account
+                    </button>
+                    <button className="btn btn-outline" disabled={working} onClick={() => setOpen(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="row-actions">
+                  <button className="btn btn-primary" disabled={working} onClick={() => setOpen({ id: r.id, roles: [], password: '' })}>
+                    Approve…
+                  </button>
+                  <button
+                    className="btn btn-outline"
+                    disabled={working}
+                    onClick={() => {
+                      const reason = window.prompt(`Decline ${r.name}'s request? Optional: why (kept in the audit log, not sent to them).`);
+                      if (reason !== null) act(`decline-${r.id}`, () => api.declineAccessRequest(r.id, reason));
+                    }}
+                  >
+                    Decline
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {requests.decided.length > 0 && (
+        <details className="access-decided">
+          <summary>Recently decided ({requests.decided.length})</summary>
+          <ul>
+            {requests.decided.map((r) => (
+              <li key={r.id}>
+                {r.name} ({r.email}): {r.status === 'approved' ? `approved as ${r.roles.map((x) => ROLE_LABEL[x] || x).join(', ')}` : 'declined'} by {r.decidedBy},{' '}
+                {when(r.decidedAt)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }
 
@@ -84,6 +187,7 @@ function Users({ users, me, busy, act }) {
                 <td>
                   {u.name}
                   {u.locked ? <span className="tag tag-err">Locked</span> : null}
+                  {temporaryNote(u, when) ? <span className={`tag${u.temporaryPasswordExpired ? ' tag-err' : ''}`}>{temporaryNote(u, when)}</span> : null}
                 </td>
                 <td>{u.email}</td>
                 {users.roles.map((r) => (
@@ -106,7 +210,9 @@ function Users({ users, me, busy, act }) {
                     className="btn btn-outline"
                     disabled={working}
                     onClick={() => {
-                      const pw = window.prompt(`New password for ${u.name} (at least 12 characters). They will be signed out everywhere.`);
+                      const pw = window.prompt(
+                        `Temporary password for ${u.name} (at least 12 characters). They will be signed out everywhere, must choose their own at the next sign-in, and it stops working after 72 hours if unused.`,
+                      );
                       if (pw) act(`pw-${u.id}`, () => api.resetPassword(u.id, pw));
                     }}
                   >
@@ -135,7 +241,7 @@ function Users({ users, me, busy, act }) {
         </div>
         <div>
           <label className="field-label" htmlFor="nu-pw">
-            Temporary password (12+ characters)
+            Temporary password (12+ characters; they choose their own at first sign-in, and it expires after 72 hours unused)
           </label>
           <input id="nu-pw" type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         </div>

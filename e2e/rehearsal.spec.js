@@ -26,10 +26,36 @@ const MAILBOX = 'http://127.0.0.1:4010'; // scripts/simulated-mailbox-server.mjs
 const BLUEGUM = '36600733916';
 const DATE = new Date().toISOString().slice(0, 10);
 const RESULTS = path.join(E2E_DIR, 'results');
-// Invoices by status after Load demo month. With the AI reader on, the two clean Bluegum
-// invoices are read confidently (Under Review) and the agent puts HOS-10517 On Hold itself
-// for the price above the order; the rules reader (AI off) leaves all seven in Needs Review.
-const DEMO_STATUSES = AI === 'on' ? { needs_review: 4, under_review: 2, on_hold: 1, payment_pending: 2, rejected: 1 } : { needs_review: 7, payment_pending: 2, rejected: 1 };
+// What the agent does on its own (Settings, all five switches on or all off), and whether
+// it trusts its readings enough to act on them (AI reader on, or a confidence floor at or
+// under 90%): both from lib/preflight.js.
+const AUTO = process.env.REHEARSAL_AUTOMATION === 'on';
+const TRUSTED = process.env.REHEARSAL_TRUSTED === 'yes';
+// Invoices by status after Load demo month. Trusted readings: the two clean Bluegum invoices
+// are read confidently (Under Review) and the agent puts HOS-10517 On Hold itself for the
+// price above the order; otherwise all seven wait in Needs Review. With the automations on,
+// the agent also rejects the copy of HOS-10482 (identical document, even when it does not
+// trust the reading) and, with trusted readings, CPS-0388 (no known supplier, no PO).
+const DEMO_STATUSES = AUTO
+  ? TRUSTED
+    ? { needs_review: 2, under_review: 2, on_hold: 1, payment_pending: 2, rejected: 3 }
+    : { needs_review: 6, payment_pending: 2, rejected: 2 }
+  : TRUSTED
+    ? { needs_review: 4, under_review: 2, on_hold: 1, payment_pending: 2, rejected: 1 }
+    : { needs_review: 7, payment_pending: 2, rejected: 1 };
+// Invoices waiting for a decision (the dashboard's rows).
+const ROWS = (DEMO_STATUSES.needs_review || 0) + (DEMO_STATUSES.under_review || 0) + (DEMO_STATUSES.on_hold || 0);
+const FLOW = `automations ${AUTO ? 'on' : 'off'}, readings ${TRUSTED ? 'trusted' : 'not trusted'}`;
+// The largest payment the agent schedules on its own (Settings, AUD) and who may record a delivery slip.
+const LIMIT = Number(process.env.REHEARSAL_AUTO_LIMIT || 5000);
+const SLIP_ROLES = (process.env.REHEARSAL_SLIP_ROLES || 'admin').split(',');
+const BG0914_TOTAL = 18029; // the demo month's BG-2026-0914, AUD
+const BG0914_ABOVE = AUTO && BG0914_TOTAL > LIMIT;
+const SLIP_FILE = {
+  name: 'HOS-10560-delivery-slip.pdf',
+  mimeType: 'application/pdf',
+  buffer: Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'),
+};
 const HOLD_NOTE = "Waiting for the supplier's PO number";
 
 test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
@@ -159,6 +185,20 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     const [scroll, width] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
     expect.soft(scroll, `${where ? `${where}: ` : ''}page is ${scroll}px wide in a ${width}px window (sideways scroll)`).toBeLessThanOrEqual(width);
   };
+  // The administrator's controls (Load demo month, Reset, the Simple / Full switch) are in the profile menu.
+  const openProfile = async (page) => {
+    if (await page.locator('.profile-panel:visible').count()) return;
+    await page.locator('.profile-btn').click();
+    await page.locator('.profile-panel').waitFor({ state: 'visible' });
+  };
+  // Load demo month from the profile menu; done when the shell is no longer busy with it.
+  const loadDemoMonth = async (page) => {
+    await openProfile(page);
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Load demo month' }).click();
+    await page.locator('.shell[data-busy=demo]').waitFor({ timeout: 15000 });
+    await expect(page.locator('.shell[data-busy=demo]')).toHaveCount(0, { timeout: 10 * 60000 });
+  };
   // Ask the agent (the drawer on every Simple screen); the answer's text.
   const askAgent = async (page, question) => {
     await page.locator('.ask-fab').click();
@@ -206,6 +246,9 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
             headers: { 'x-foa-request': '1', origin: ORIGIN },
           });
           if (!res.ok()) throw new Error(`${role} could not sign in (HTTP ${res.status()})`);
+          // The account's real name (the Preview's people are not the demo's Ada, Rita, Priya and Sam).
+          const name = (await res.json())?.user?.name;
+          if (!name) throw new Error(`${role}: the sign-in answer has no name`);
           // Tracing starts after sign-in, so the password is never in a trace.
           await context.tracing.start({ screenshots: true, snapshots: true, title: role });
           const page = await context.newPage();
@@ -217,24 +260,24 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
             if (new URL(r.url()).pathname.startsWith('/api/') && !/ABORTED|cancel/i.test(why))
               record.problem(role, `Request failed: ${r.method()} ${new URL(r.url()).pathname} (${why})`);
           });
-          people[role] = { context, page };
+          people[role] = { context, page, name };
           await home(page);
         },
         { hard: true, page: null },
       );
     }
     const { admin: { page: ada } = {}, reviewer: { page: rita } = {}, approver: { page: priya } = {}, payer: { page: sam } = {} } = people;
+    const nameOf = (role) => people[role]?.name || role;
+    const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     // ===== admin setup =====
     await step(
       'admin',
       'Load demo month',
       async () => {
-        ada.once('dialog', (d) => d.accept());
-        await ada.getByRole('button', { name: 'Load demo month' }).click();
-        await expect(ada.getByRole('button', { name: 'Load demo month' })).toBeEnabled({ timeout: 10 * 60000 });
+        await loadDemoMonth(ada);
         await home(ada);
-        await expect(ada.locator('.cc-table tbody tr')).toHaveCount(7, { timeout: 30000 });
+        await expect(ada.locator('.cc-table tbody tr')).toHaveCount(ROWS, { timeout: 30000 });
       },
       { hard: true, slowOk: true },
     );
@@ -245,11 +288,11 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       for (const i of items) by[i.status] = (by[i.status] || 0) + 1;
       return { items, by };
     };
-    await step('admin', `Load demo month: invoices by status (AI reader ${AI})`, async () => {
+    await step('admin', `Load demo month: invoices by status (AI reader ${AI}, ${FLOW})`, async () => {
       expect.soft((await statusCounts()).by, 'invoices by status after Load demo month').toEqual(DEMO_STATUSES);
     });
 
-    // What the agent found, as the dashboard says it (the reviewer's queue has all seven).
+    // What the agent found, as the dashboard says it. An invoice the agent rejected is not on it.
     const chipOf = async (page, number) => {
       const chip = page.locator(`.cc-table tbody tr[data-invoice="${number}"] .cc-chip`);
       if (!(await chip.count())) return null;
@@ -258,8 +301,8 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     await step('reviewer', 'dashboard: what the agent found on the five problem invoices', async () => {
       await home(rita);
       for (const [number, label] of [
-        ['CPS-0388', 'Unknown supplier, invalid ABN'],
-        ['HOS-10482', 'Possible duplicate'],
+        ['CPS-0388', AUTO && TRUSTED ? null : 'Unknown supplier, invalid ABN'],
+        ['HOS-10482', AUTO ? null : 'Possible duplicate'],
         ['BG-2026-0951', 'No purchase order'],
         ['HOS-10560', 'No delivery slip yet'],
         ['HOS-10517', 'Price above the order'],
@@ -278,6 +321,44 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       if (off.length)
         return { skip: `AI reader off: ${off.join(' and ')} show "Check how it was read" (rules-reader confidence below the minimum) instead of "Ready to approve".` };
     });
+    // Opens an invoice's page as a person would: search for its number (and, if given, choose a
+    // status filter). Returns the list row's text, read before Open replaces the list with the page.
+    const openInvoicePage = async (page, number, statusFilter) => {
+      await screen(page, 'screen=invoices', 'Invoices');
+      if (statusFilter) await page.getByLabel('Status').selectOption({ label: statusFilter });
+      await page.getByLabel('Search by number or supplier').fill(number);
+      const row = page.locator('.browse-list li', { hasText: number });
+      await expect(row).toHaveCount(1, { timeout: 30000 });
+      const rowText = await row.innerText();
+      await row.getByRole('button', { name: 'Open' }).click();
+      await expect(page.locator('.invoice-page')).toBeVisible({ timeout: 30000 });
+      return rowText;
+    };
+    const agentDone = (page) => page.locator('.invoice-page .agent-done');
+    await step(
+      'reviewer',
+      'the agent rejected the copy of HOS-10482 as a duplicate, linking the original',
+      async () => {
+        await openInvoicePage(rita, 'HOS-10482', 'Rejected');
+        await expect(agentDone(rita)).toContainText('Done by the agent: Rejected as a duplicate');
+        await expect(agentDone(rita)).toContainText('identical document');
+        await agentDone(rita)
+          .getByRole('link', { name: /Open the original/ })
+          .click();
+        // The original: the demo month's HOS-10482, already approved and paid by cheque.
+        await expect(rita.locator('.invoice-page')).toContainText('It is in Payment Pending', { timeout: 30000 });
+      },
+      { skip: AUTO ? null : 'Automations off: the copy waits for a person ("Possible duplicate").' },
+    );
+    await step(
+      'reviewer',
+      'the agent rejected CPS-0388: no known supplier and no purchase order',
+      async () => {
+        await openInvoicePage(rita, 'CPS-0388', 'Rejected');
+        await expect(agentDone(rita)).toContainText('Done by the agent: Rejected: neither a known supplier nor a purchase order');
+      },
+      { skip: AUTO && TRUSTED ? null : `${FLOW}: CPS-0388 waits for a person.` },
+    );
     await step('reviewer', 'Invoices: SCP-7790 is rejected for GST', async () => {
       await screen(rita, 'screen=invoices', 'Invoices');
       await rita.getByLabel('Search by number or supplier').fill('SCP-7790');
@@ -288,8 +369,10 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await expect(rita.locator('.invoice-page')).toContainText(/GST/, { timeout: 30000 });
     });
 
-    await step('admin', 'Simple / Full switch is shown', async () => {
-      await expect(ada.locator('.view-switch')).toHaveCount(1);
+    await step('admin', 'Simple / Full switch is shown (in the profile menu)', async () => {
+      await openProfile(ada);
+      await expect(ada.locator('.profile-panel .view-switch')).toBeVisible();
+      await ada.keyboard.press('Escape');
     });
     await step('admin', 'Full view Settings: delivery slip rule is on', async () => {
       await fullView(ada, 'Settings');
@@ -317,13 +400,14 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await home(rita);
       await expect(rita.locator('.view-switch')).toHaveCount(0);
     });
-    await step('reviewer', 'nav has no Payments, Reconciliation or Reports', async () => {
-      const nav = await rita.locator('.cc-nav-item').allTextContents();
-      for (const item of ['Payments', 'Reconciliation', 'Reports']) expect.soft(nav, `nav: ${nav.join(' | ')}`).not.toContain(item);
+    await step('reviewer', 'sidebar has no Payments, Bank reconciliation, Month-end report or Settings', async () => {
+      const nav = (await rita.locator('.cc-nav-label').allTextContents()).map((t) => t.trim());
+      for (const item of ['Payments', 'Bank reconciliation', 'Month-end report', 'Settings']) expect.soft(nav, `nav: ${nav.join(' | ')}`).not.toContain(item);
+      expect.soft(nav, `nav: ${nav.join(' | ')}`).toContain('Supplier emails');
     });
-    await step('reviewer', '7 invoices to decide', async () => {
-      await expect.soft(rita.locator('.cc-table tbody tr')).toHaveCount(7);
-      await expect.soft(rita.locator('[data-figure=waiting]')).toContainText('7 invoices');
+    await step('reviewer', `${ROWS} invoices to decide`, async () => {
+      await expect.soft(rita.locator('.cc-table tbody tr')).toHaveCount(ROWS);
+      await expect.soft(rita.locator('[data-figure=waiting]')).toContainText(`${ROWS} invoices`);
     });
     let scpTotal = null;
     let scpId = null;
@@ -341,48 +425,98 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       },
       { slowOk: true },
     );
-    await step('reviewer', 'SCP-7731 review shows ordered 12, delivered 10, billed 12', async () => {
-      await rita.getByRole('button', { name: 'Review now' }).click();
-      await atStep(rita, 'Step 1 of 4', 'What the agent found');
-      await expect(rita.locator('.wizard-title')).toContainText('SCP-7731');
-      const row = rita.locator('.review-table tbody tr').first();
-      await expect(row.locator('td').nth(1)).toHaveText('12');
-      await expect(row.locator('td').nth(2)).toHaveText('10');
-      await expect(row.locator('td').nth(3)).toHaveText('12');
-    });
-    await step('reviewer', 'SCP-7731: the delivery slip opens', async () => {
-      const button = rita.locator('.documents').getByRole('button', { name: /Delivery slip/ });
-      await expect(button).toBeEnabled();
-      await button.click();
-      await expect(rita.locator('.document-view iframe')).toBeVisible({ timeout: 30000 });
-      await expect(rita.locator('.documents [role=alert]')).toHaveCount(0);
-    });
-    await step('reviewer', 'SCP-7731 Decide has no Approve', async () => {
-      await rita.getByRole('button', { name: 'Decide' }).click();
-      await atStep(rita, 'Step 2 of 4', 'Decide');
-      const options = await rita.locator('.review-option strong').allTextContents();
-      expect.soft(options.join(' | '), 'the reviewer is offered').not.toMatch(/Approve/);
-      expect.soft(options.join(' | ')).toMatch(/Ask the supplier/);
-    });
-    await step('reviewer', 'draft the supplier query: AUD 84.70', async () => {
-      await rita.getByRole('radio', { name: /Ask the supplier/ }).check();
-      await rita.getByRole('button', { name: 'Draft query to supplier' }).click();
-      await rita.getByText('Query to supplier: draft').waitFor({ timeout: 60000 });
-      await expect(rita.locator('.dispute')).toContainText('84.70');
-    });
-    await step('reviewer', 'send the supplier query', async () => {
-      await rita.locator('.dispute').getByRole('button', { name: 'Send', exact: true }).click();
-      await rita.getByText('Query to supplier: sent').waitFor({ timeout: 30000 });
-    });
-    await step('reviewer', 'dashboard: the sample SCP-7731 is flagged "Possible duplicate" (the demo month has one)', async () => {
-      await home(rita);
-      expect.soft(await chipOf(rita, 'SCP-7731'), 'the sample SCP-7731: what the agent found').toBe('Possible duplicate');
-    });
+    // The sample is the same file as the demo month's SCP-7731: with the automations on the
+    // agent rejects it as a duplicate at once, so there is nothing for the reviewer to query.
+    const manualQuery = AUTO ? 'Automations on: the agent rejected the sample as a copy of the demo month’s SCP-7731, so there is no query to send.' : null;
+    await step(
+      'reviewer',
+      'the sample SCP-7731 is rejected by the agent as a copy of the demo month’s',
+      async () => {
+        const inv = await readInvoice(rita, scpId);
+        expect.soft(inv.status, 'the sample’s status').toBe('rejected');
+        expect
+          .soft(
+            (inv.automation?.done || []).map((d) => d.kind),
+            'what the agent did',
+          )
+          .toContain('duplicate_rejected');
+        await visit(rita, `/?view=simple&screen=invoice&id=${scpId}`, (timeout) => agentDone(rita).waitFor({ timeout }));
+        await expect(agentDone(rita)).toContainText('Done by the agent: Rejected as a duplicate of invoice SCP-7731');
+      },
+      { skip: AUTO ? null : 'Automations off: the sample waits for the reviewer.' },
+    );
+    await step(
+      'reviewer',
+      'SCP-7731 review shows ordered 12, delivered 10, billed 12',
+      async () => {
+        await rita.getByRole('button', { name: 'Review now' }).click();
+        await atStep(rita, 'Step 1 of 4', 'What the agent found');
+        await expect(rita.locator('.wizard-title')).toContainText('SCP-7731');
+        const row = rita.locator('.review-table tbody tr').first();
+        await expect(row.locator('td').nth(1)).toHaveText('12');
+        await expect(row.locator('td').nth(2)).toHaveText('10');
+        await expect(row.locator('td').nth(3)).toHaveText('12');
+      },
+      { skip: manualQuery },
+    );
+    await step(
+      'reviewer',
+      'SCP-7731: the delivery slip opens',
+      async () => {
+        const button = rita.locator('.documents').getByRole('button', { name: /Delivery slip/ });
+        await expect(button).toBeEnabled();
+        await button.click();
+        await expect(rita.locator('.document-view iframe')).toBeVisible({ timeout: 30000 });
+        await expect(rita.locator('.documents [role=alert]')).toHaveCount(0);
+      },
+      { skip: manualQuery },
+    );
+    await step(
+      'reviewer',
+      'SCP-7731 Decide has no Approve',
+      async () => {
+        await rita.getByRole('button', { name: 'Decide' }).click();
+        await atStep(rita, 'Step 2 of 4', 'Decide');
+        const options = await rita.locator('.review-option strong').allTextContents();
+        expect.soft(options.join(' | '), 'the reviewer is offered').not.toMatch(/Approve/);
+        expect.soft(options.join(' | ')).toMatch(/Ask the supplier/);
+      },
+      { skip: manualQuery },
+    );
+    await step(
+      'reviewer',
+      'draft the supplier query: AUD 84.70',
+      async () => {
+        await rita.getByRole('radio', { name: /Ask the supplier/ }).check();
+        await rita.getByRole('button', { name: 'Draft query to supplier' }).click();
+        await rita.getByText('Query to supplier: draft').waitFor({ timeout: 60000 });
+        await expect(rita.locator('.dispute')).toContainText('84.70');
+      },
+      { skip: manualQuery },
+    );
+    await step(
+      'reviewer',
+      'send the supplier query',
+      async () => {
+        await rita.locator('.dispute').getByRole('button', { name: 'Send', exact: true }).click();
+        await rita.getByText('Query to supplier: sent').waitFor({ timeout: 30000 });
+      },
+      { skip: manualQuery },
+    );
+    await step(
+      'reviewer',
+      'dashboard: the sample SCP-7731 is flagged "Possible duplicate" (the demo month has one)',
+      async () => {
+        await home(rita);
+        expect.soft(await chipOf(rita, 'SCP-7731'), 'the sample SCP-7731: what the agent found').toBe('Possible duplicate');
+      },
+      { skip: manualQuery },
+    );
     await step('reviewer', 'the preloaded SCP-7731: ordered 12, delivered 10, billed 12; billed for more than delivered', async () => {
       await screen(rita, 'screen=invoices', 'Invoices');
       await rita.getByLabel('Search by number or supplier').fill('SCP-7731');
       // The demo month's own SCP-7731 (approved for the received quantity), not the sample just added.
-      const row = rita.locator('.browse-list li', { hasText: 'SCP-7731' }).filter({ hasNot: rita.getByText(/Waiting|Needs|Under review|On hold/) });
+      const row = rita.locator('.browse-list li', { hasText: 'SCP-7731' }).filter({ hasNot: rita.getByText(/Waiting|Needs|Under review|On hold|Rejected/) });
       await expect(row.first()).toBeVisible({ timeout: 30000 });
       await row.first().getByRole('button', { name: 'Open' }).click();
       const page = rita.locator('.invoice-page');
@@ -391,6 +525,14 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await expect(line.locator('td').nth(1)).toHaveText('12');
       await expect(line.locator('td').nth(2)).toHaveText('10');
       await expect(line.locator('td').nth(3)).toHaveText('12');
+      if (AUTO) {
+        // The sample's review (where this is checked with the automations off) was not needed.
+        const button = rita.locator('.invoice-page .documents').getByRole('button', { name: /Delivery slip/ });
+        await expect(button, 'the delivery slip opens from the preloaded SCP-7731').toBeEnabled();
+        await button.click();
+        await expect(rita.locator('.document-view iframe')).toBeVisible({ timeout: 30000 });
+        await expect(rita.locator('.documents [role=alert]')).toHaveCount(0);
+      }
     });
     await step(
       'reviewer',
@@ -418,20 +560,6 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       },
       { slowOk: true },
     );
-    // Opens an invoice's page from Simple Invoices (search by number).
-    // Opens an invoice's page as a person would: search for its number (and, if given, choose a
-    // status filter). Returns the list row's text, read before Open replaces the list with the page.
-    const openInvoicePage = async (page, number, statusFilter) => {
-      await screen(page, 'screen=invoices', 'Invoices');
-      if (statusFilter) await page.getByLabel('Status').selectOption({ label: statusFilter });
-      await page.getByLabel('Search by number or supplier').fill(number);
-      const row = page.locator('.browse-list li', { hasText: number });
-      await expect(row).toHaveCount(1, { timeout: 30000 });
-      const rowText = await row.innerText();
-      await row.getByRole('button', { name: 'Open' }).click();
-      await expect(page.locator('.invoice-page')).toBeVisible({ timeout: 30000 });
-      return rowText;
-    };
     await step('reviewer', 'HOS-10517 is On Hold by the agent, for the price', async () => {
       const id = (await statusCounts()).items.find((i) => i.extracted?.invoiceNumber === 'HOS-10517')?._id;
       expect(id, 'HOS-10517 is in the demo month').toBeTruthy();
@@ -442,7 +570,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       const trail = (await (await rita.context().request.get(`/api/audit?subjectId=${id}&limit=100`)).json()).items || [];
       const hold = trail.find((e) => e.to === 'on_hold');
       expect.soft(hold, 'an audit entry moves it to On Hold').toBeTruthy();
-      expect.soft(hold && !hold.actorId, `held by the agent, not a person (${hold?.actor})`).toBeTruthy();
+      expect.soft(hold && (!hold.actorId || hold.actorId === 'system:agent'), `held by the agent, not a person (${hold?.actor})`).toBeTruthy();
       const state = await (await rita.context().request.get(`/api/invoices/${id}/state`)).json();
       expect.soft([hold?.reason, hold?.detail, state.sentence].filter(Boolean).join(' '), 'the reason mentions the price').toMatch(/price/i);
       // "Waiting for a decision" is the filter that includes On Hold.
@@ -450,6 +578,49 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       expect.soft(rowText, 'the list row says On Hold').toContain('On Hold');
       await expect.soft(rita.locator('.invoice-page'), 'the invoice page says On Hold').toContainText('It is in On Hold');
       await expect.soft(rita.locator('.invoice-page .review-problems'), 'the problem names the price').toContainText(/price/i);
+      if (AUTO && TRUSTED)
+        await expect
+          .soft(agentDone(rita), 'the agent emailed the supplier at the address on file')
+          .toContainText(/Done by the agent: Emailed accounts@harbouroffice\.example\b.* about a price above the purchase order/);
+    });
+    await step(
+      'reviewer',
+      `HOS-10560: Decide has no Approve; ${SLIP_ROLES.includes('reviewer') ? `${nameOf('reviewer')} records` : `${nameOf('reviewer')} can’t record its delivery slip (Settings), ${nameOf('admin')} records`} it with the slip attached; the agent checks it again`,
+      async () => {
+        await openFromDashboard(rita, 'HOS-10560');
+        await rita.getByRole('button', { name: 'Decide' }).click();
+        await atStep(rita, 'Step 2 of 4', 'Decide');
+        const options = await rita.locator('.review-option strong').allTextContents();
+        expect.soft(options.join(' | '), 'the reviewer is offered').not.toMatch(/Approve/);
+        await openInvoicePage(rita, 'HOS-10560');
+        // Who may record a slip is a setting (administrators by default); the form shows only for them.
+        const recorder = SLIP_ROLES.includes('reviewer') ? rita : ada;
+        if (recorder !== rita) {
+          await expect.soft(rita.locator('#inv-slip'), 'no slip form for the reviewer').toHaveCount(0);
+          await openInvoicePage(ada, 'HOS-10560');
+        }
+        const card = recorder.locator('section', { has: recorder.locator('#inv-slip') });
+        await card.getByRole('button', { name: 'Record the delivery slip' }).click();
+        await expect(card.getByRole('button', { name: 'Record it' }), 'nothing to record without the slip').toBeDisabled();
+        await card.getByLabel('Delivery slip file').setInputFiles(SLIP_FILE);
+        await card.getByRole('button', { name: 'Record it' }).click();
+        const result = recorder.getByText(/^Delivery slip recorded/).first();
+        await expect(result).toBeVisible({ timeout: 60000 });
+        const text = await result.innerText();
+        if (AUTO && TRUSTED) expect.soft(text, 'the agent’s re-check').toContain('Ready to approve now: HOS-10560');
+        else if (!AUTO) expect.soft(text, 'no re-check with the automations off').toContain('No waiting invoice was checked again');
+        return { note: text };
+      },
+      { slowOk: true },
+    );
+    await step('approver', 'HOS-10560: the review shows "Delivery slip recorded by …" with the attached file', async () => {
+      await openInvoicePage(priya, 'HOS-10560');
+      const who = escapeRe(nameOf(SLIP_ROLES.includes('reviewer') ? 'reviewer' : 'admin'));
+      await expect(priya.locator('.documents-notes li[data-kind=delivery_slip]')).toContainText(
+        new RegExp(`^Delivery slip recorded by ${who}.*, \\d{1,2} \\w{3} \\d{4} \\(HOS-10560-delivery-slip\\.pdf\\)\\.$`),
+      );
+      await priya.locator('.documents').getByRole('button', { name: 'Delivery slip' }).click();
+      await expect(priya.locator('.document-view')).toContainText('HOS-10560-delivery-slip.pdf', { timeout: 30000 });
     });
     await step('reviewer', `put BG-2026-0951 on hold: "${HOLD_NOTE}"`, async () => {
       await openFromDashboard(rita, 'BG-2026-0951');
@@ -522,19 +693,33 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     await step('reviewer', 'Ask about the month-end report: refused, no figures', askRefusal, { slowOk: true });
 
     // ===== approver =====
-    await step('approver', 'header is one row at 1280 px', async () => {
+    // The sidebar replaced the one-row header; Home must fit a 1280x800 laptop with the decisions in view.
+    await step('approver', 'Home fits 1280 x 800: the decisions list is visible without scrolling', async () => {
+      await priya.setViewportSize({ width: 1280, height: 800 });
       await home(priya);
-      const height = await priya
-        .locator('header')
-        .first()
-        .evaluate((e) => e.getBoundingClientRect().height);
-      expect.soft(height, `header is ${height}px tall`).toBeLessThanOrEqual(80);
+      const box = await priya.locator('.cc-decisions').evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        const row = e.querySelector('tbody tr, .cc-empty');
+        return { top: r.top, row: row ? row.getBoundingClientRect().top : null, scrollY: window.scrollY };
+      });
+      expect.soft(box.scrollY, 'Home opened at the top').toBe(0);
+      expect.soft(box.top, `the decisions list starts at ${Math.round(box.top)}px`).toBeLessThan(560);
+      expect.soft(box.row, `its first row starts at ${Math.round(box.row)}px`).toBeLessThan(720);
+      await priya.setViewportSize(DESKTOP);
     });
-    await step('approver', '"Also waiting for you" shows the reviewer’s supplier query', async () => {
-      const box = priya.locator('section', { has: priya.locator('#cc-other-title') });
-      await expect(box).toBeVisible();
-      await expect(box.locator('.simple-card-supplierQueries, .cc-task', { hasText: 'Queries to suppliers' }).first()).toBeVisible();
+    await step('approver', 'the main task is "Ready to approve"', async () => {
+      await expect(priya.locator('#cc-decisions-title')).toHaveText(/^Ready to approve( \(\d+\))?$/);
     });
+    await step(
+      'approver',
+      `"Also waiting for you" shows the ${AUTO ? 'agent’s' : 'reviewer’s'} supplier queries`,
+      async () => {
+        const box = priya.locator('section', { has: priya.locator('#cc-other-title') });
+        await expect(box).toBeVisible();
+        await expect(box.locator('.simple-card-supplierQueries, .cc-task', { hasText: 'Queries to suppliers' }).first()).toBeVisible();
+      },
+      { skip: AUTO && !TRUSTED ? `${FLOW}: nobody sent a supplier query (the agent does not email on readings it does not trust).` : null },
+    );
     await step('approver', 'BG-2026-0914: Decide offers only Approve and Reject (plus More actions)', async () => {
       await openFromDashboard(priya, 'BG-2026-0914');
       await priya.getByRole('button', { name: 'Decide' }).click();
@@ -554,6 +739,27 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await atStep(priya, 'Step 4 of 4', 'Done');
       await expect(priya.locator('.review-done')).toContainText(/approved/i);
     });
+    await step(
+      'admin',
+      BG0914_ABOVE
+        ? `BG-2026-0914 (AUD 18,029) is above the automatic payment limit (AUD ${LIMIT.toLocaleString('en-AU')}): left for the payer, not an administrator's problem`
+        : 'dashboard: BG-2026-0914 is under "Payments the agent couldn’t schedule" (no verified bank details)',
+      async () => {
+        await home(ada);
+        // An alert line above the list, only when there is something the agent could not schedule.
+        const card = ada.locator('.cc-unscheduled');
+        if (BG0914_ABOVE) {
+          await expect(ada.locator('.cc-unscheduled li', { hasText: 'BG-2026-0914' })).toHaveCount(0);
+          await openInvoicePage(ada, 'BG-2026-0914');
+          await expect(ada.locator('.invoice-page')).toContainText('Above the automatic payment limit');
+        } else {
+          await expect(card).toBeVisible();
+          await card.locator('summary').click();
+          await expect(card.locator('li', { hasText: 'BG-2026-0914' })).toContainText(/bank details/i);
+        }
+      },
+      { skip: AUTO ? null : 'Automations off: the agent schedules nothing.' },
+    );
     await step('approver', 'approved BG-2026-0914: More actions show Reverse the approval and Reopen (not clicked)', async () => {
       await screen(priya, 'screen=invoices', 'Invoices');
       await priya.getByLabel('Search by number or supplier').fill('BG-2026-0914');
@@ -632,12 +838,38 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await decide(ada, /^Approve/, 'Checked against the purchase order.');
       await expect(ada.locator('.review-done')).toContainText(/approved/i);
     });
-    await step('admin', 'payment run: BG-2026-0977 is not offered to the admin who approved it', async () => {
-      const row = await payRunRow(ada, 'BG-2026-0977');
-      await expect(row).toHaveCount(1);
-      await expect(row.locator('input[type=checkbox]')).toBeDisabled();
-      await expect(row).toContainText('Can’t be scheduled now');
-    });
+    await step(
+      'admin',
+      'payment run: BG-2026-0977 is not offered to the admin who approved it',
+      async () => {
+        const row = await payRunRow(ada, 'BG-2026-0977');
+        await expect(row).toHaveCount(1);
+        await expect(row.locator('input[type=checkbox]')).toBeDisabled();
+        await expect(row).toContainText('Can’t be scheduled now');
+      },
+      { skip: AUTO ? 'Automations on: the agent scheduled it as soon as it was approved (next step).' : null },
+    );
+    await step(
+      'admin',
+      'BG-2026-0977: the agent scheduled the payment by EFT (not the admin who approved it)',
+      async () => {
+        const id = (await statusCounts()).items.find((i) => i.extracted?.invoiceNumber === 'BG-2026-0977')?._id;
+        const inv = await readInvoice(ada, id);
+        expect.soft(inv.status, 'BG-2026-0977 status').toBe('payment_pending');
+        expect
+          .soft(
+            (inv.automation?.done || []).map((d) => d.kind),
+            'what the agent did',
+          )
+          .toContain('scheduled');
+        const trail = (await (await ada.context().request.get(`/api/audit?subjectId=${id}&limit=100`)).json()).items || [];
+        const scheduled = trail.find((e) => e.to === 'payment_pending');
+        expect.soft(scheduled?.actor, 'recorded as scheduled by').toBe('Agent');
+        await openInvoicePage(ada, 'BG-2026-0977', 'Payment scheduled');
+        await expect(agentDone(ada)).toContainText(/Done by the agent: Payment of .+ scheduled by EFT/);
+      },
+      { skip: AUTO ? null : 'Automations off: a payer schedules it.' },
+    );
 
     // ===== payer =====
     await step('payer', 'payment run: what’s due and the warnings', async () => {
@@ -647,14 +879,19 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       await atStep(sam, 'Step 2 of 4', 'Check the warnings');
       await expect.soft(sam.locator('.flow-item').first()).toBeVisible();
       await expect.soft(sam.locator('.flow')).toContainText(/Bluegum/);
+      if (BG0914_ABOVE)
+        await expect
+          .soft(sam.locator('.flow-item', { hasText: 'BG-2026-0914' }), 'the payer sees why the agent left it')
+          .toContainText('Not scheduled by the agent: Above the automatic payment limit');
     });
-    await step('payer', 'payment run: BG-2026-0977 is offered to the payer', async () => {
+    await step(`payer`, AUTO ? 'payment run: BG-2026-0977 is not in it (the agent scheduled it)' : 'payment run: BG-2026-0977 is offered to the payer', async () => {
       await sam.getByRole('button', { name: 'Choose what to schedule' }).click();
       await atStep(sam, 'Step 3 of 4', 'Schedule');
-      await expect(sam.locator('.flow-pick', { hasText: 'BG-2026-0977' }).locator('input[type=checkbox]')).toBeEnabled();
+      if (AUTO) await expect(sam.locator('.flow-pick', { hasText: 'BG-2026-0977' })).toHaveCount(0);
+      else await expect(sam.locator('.flow-pick', { hasText: 'BG-2026-0977' }).locator('input[type=checkbox]')).toBeEnabled();
     });
-    await step('payer', 'schedule by EFT (bank details approved)', async () => {
-      for (const number of ['BG-2026-0914', 'BG-2026-0977']) {
+    await step('payer', `schedule ${AUTO ? 'BG-2026-0914 (the one the agent couldn’t)' : 'both'} by EFT (bank details approved)`, async () => {
+      for (const number of AUTO ? ['BG-2026-0914'] : ['BG-2026-0914', 'BG-2026-0977']) {
         const row = sam.locator('.flow-pick', { hasText: number });
         await expect(row.locator('input[type=checkbox]')).toBeChecked();
         const method = row.locator('select');
@@ -747,6 +984,39 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     });
     await step('payer', 'Ask about the month-end report: refused, no figures', askRefusal, { slowOk: true });
 
+    await step(
+      'admin',
+      'dashboard: "Handled by the agent today" counts what it did in this run',
+      async () => {
+        await home(ada);
+        const card = ada.locator('.cc-agent-today');
+        await expect(card).toBeVisible();
+        const count = async (key) => Number(await card.locator(`li[data-count=${key}] strong`).innerText());
+        const got = {
+          scheduled: await count('scheduled'),
+          duplicates: await count('duplicates'),
+          emailed: await count('emailed'),
+          released: await count('released'),
+          unmatched: await count('unmatched'),
+        };
+        // In this run: BG-2026-0977 scheduled; the SCP-7731 sample rejected as a copy; with trusted
+        // readings, HOS-10560 released. The demo month's own work is dated in the demo month, so it
+        // is not "today". CPS-0412 (pasted, unknown supplier) is rejected as unmatched only when its
+        // reading is trusted, which the rules reader's reading of it is not, so it is not counted on.
+        expect.soft(got.scheduled, 'payments scheduled').toBeGreaterThanOrEqual(1);
+        expect.soft(got.duplicates, 'rejected as duplicates').toBeGreaterThanOrEqual(1);
+        if (TRUSTED) {
+          expect.soft(got.released, 'ready to approve after a re-check').toBeGreaterThanOrEqual(1);
+        }
+        return {
+          note: `Today: ${Object.entries(got)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(', ')}.`,
+        };
+      },
+      { skip: AUTO ? null : 'Automations off: the agent handles nothing on its own.' },
+    );
+
     // ===== admin: the report CSV, the mailbox, the outbox (before the demo month is reloaded) =====
     await step('admin', 'Full view month-end report: the CSV starts with Section,Item,Value', async () => {
       await fullView(ada, 'Month-end report');
@@ -801,8 +1071,11 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       const notices = await (await req.get('/api/payment-notices')).json();
       expect.soft(notices.delivery?.mode, `email delivery: ${notices.delivery?.note || ''}`).toBe('simulated_outbox');
       for (const n of notices.items || []) if (n.delivery?.mode) expect.soft(n.delivery.mode, `payment notice to ${n.to || 'a supplier'}`).toBe('simulated_outbox');
-      expect(scpId, 'the SCP-7731 sample was added').toBeTruthy();
-      const disputes = await (await req.get(`/api/invoices/${scpId}/disputes`)).json();
+      // The supplier query: the reviewer's on the SCP-7731 sample, or (automations on) the agent's on HOS-10517.
+      if (AUTO && !TRUSTED) return { note: `${FLOW}: no supplier query was sent; payment notices checked.` };
+      const queried = AUTO ? (await statusCounts()).items.find((i) => i.extracted?.invoiceNumber === 'HOS-10517')?._id : scpId;
+      expect(queried, AUTO ? 'HOS-10517 is in the demo month' : 'the SCP-7731 sample was added').toBeTruthy();
+      const disputes = await (await req.get(`/api/invoices/${queried}/disputes`)).json();
       const sent = (disputes.items || disputes || []).filter((d) => d.status !== 'draft' && d.status !== 'discarded');
       expect.soft(sent.length, 'the supplier query was sent').toBeGreaterThan(0);
       for (const d of sent) {
@@ -820,14 +1093,12 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       async () => {
         await home(ada);
         const t0 = Date.now();
-        ada.once('dialog', (d) => d.accept());
-        await ada.getByRole('button', { name: 'Load demo month' }).click();
-        await expect(ada.getByRole('button', { name: 'Load demo month' })).toBeEnabled({ timeout: 10 * 60000 });
+        await loadDemoMonth(ada);
         reloadMs = Date.now() - t0;
         const t1 = Date.now();
         await Promise.all(Object.values(people).map(({ page }) => home(page)));
         refreshMs = Date.now() - t1;
-        for (const p of [rita, priya]) await expect.soft(p.locator('.cc-table tbody tr'), `${roleOf(p)}: invoices to decide`).toHaveCount(7);
+        for (const p of [rita, priya]) await expect.soft(p.locator('.cc-table tbody tr'), `${roleOf(p)}: invoices to decide`).toHaveCount(ROWS);
         const { items, by } = await statusCounts();
         expect.soft(by, 'invoices by status after the reload').toEqual(DEMO_STATUSES);
         const numbers = items.map((i) => i.extracted?.invoiceNumber);
@@ -859,20 +1130,19 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     );
 
     // ===== phone (390 px): the approver =====
-    await step('approver', 'phone: dashboard, no sideways page scroll; the nav row scrolls sideways', async () => {
+    await step('approver', 'phone: Home, no sideways page scroll; the menu button opens the sidebar and Escape closes it', async () => {
       await priya.setViewportSize(PHONE);
       await home(priya);
       await noSideScroll(priya);
-      const nav = await priya.locator('.cc-nav').evaluate((e) => {
-        const before = e.scrollLeft;
-        e.scrollLeft = 400;
-        const r = { overflowX: getComputedStyle(e).overflowX, scrollWidth: e.scrollWidth, clientWidth: e.clientWidth, moved: e.scrollLeft > before };
-        e.scrollLeft = 0;
-        return r;
-      });
-      expect.soft(['auto', 'scroll'], `the nav row's overflow-x is ${nav.overflowX}`).toContain(nav.overflowX);
-      expect.soft(nav.scrollWidth, `nav row ${nav.scrollWidth}px in ${nav.clientWidth}px`).toBeGreaterThan(nav.clientWidth);
-      expect.soft(nav.moved, 'the nav row scrolled sideways').toBeTruthy();
+      await expect(priya.locator('.shell-side')).toBeHidden();
+      const menu = priya.getByRole('button', { name: 'Open the menu' });
+      await menu.click();
+      await expect(priya.locator('.shell-side')).toBeVisible();
+      await expect(priya.locator('.cc-nav-item', { hasText: 'Month-end report' })).toBeVisible();
+      await priya.keyboard.press('Escape');
+      await expect(priya.locator('.shell-side')).toBeHidden();
+      await expect(menu).toBeFocused();
+      await noSideScroll(priya);
     });
     await step('approver', 'phone: approve BG-2026-0977 end to end, no sideways page scroll', async () => {
       const row = priya.locator('[data-invoice="BG-2026-0977"]');

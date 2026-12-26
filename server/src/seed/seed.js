@@ -9,6 +9,7 @@ import {
   Vendor,
   PurchaseOrder,
   GoodsReceipt,
+  GoodsReceiptFile,
   Invoice,
   InvoiceDocument,
   AgentRun,
@@ -51,7 +52,8 @@ const withBeneficiary = (v) =>
 
 // The sample reference data, replaced by the samples on every reset (with any
 // bank-detail proposals, whose suppliers are replaced too).
-export const REFERENCE_MODELS = [Vendor, PurchaseOrder, GoodsReceipt, BeneficiaryChange];
+// The slips attached to receipts recorded in the app go with the receipts.
+export const REFERENCE_MODELS = [Vendor, PurchaseOrder, GoodsReceipt, GoodsReceiptFile, BeneficiaryChange];
 
 // The demo data that Reset and Load demo month delete. Everything else is kept:
 // users, sessions, settings, the simulated bank's test scenarios, the mailbox

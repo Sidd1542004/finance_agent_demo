@@ -4,10 +4,11 @@ import { checkSentence, statusSentence } from './plain.js';
 import { splitChecks, quantityRows, stateSentence, notReadYet } from './review.js';
 import { Documents } from '../views/Invoices.jsx';
 import { historyLine } from './flows.js';
+import { AgentDone, scheduleProblemText } from './agentDone.js';
 
 // What the agent found on one invoice, in plain words: the state sentence, the
-// problems (always shown, never hidden), the documents, the quantities, the
-// history and the checks that passed. Used by the review wizard's first step and
+// problems (always shown, never hidden), what the agent did on its own, the
+// documents, the quantities, the history and the checks that passed. Used by the review wizard's first step and
 // by the invoice page.
 export function InvoiceFindings({ detail, state, history = [], unreadHint = '' }) {
   const [showPassed, setShowPassed] = useState(false);
@@ -44,6 +45,12 @@ export function InvoiceFindings({ detail, state, history = [], unreadHint = '' }
       ) : (
         <p className="review-ok">The agent found no problems.</p>
       )}
+      {scheduleProblemText(inv) && (
+        <p className="review-unread" role="note">
+          {scheduleProblemText(inv)}
+        </p>
+      )}
+      <AgentDone invoice={inv} />
       {detail.documents && <Documents invoiceId={inv._id} documents={detail.documents} />}
       {rows.length > 0 && (
         <div className="review-table">

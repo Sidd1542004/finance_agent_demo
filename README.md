@@ -186,14 +186,58 @@ To run it the way Vercel does, on one port: `npm run build --prefix client`, the
 month, a PDF upload, a bank statement and the month-end report against any deployment.
 It resets the data, so only use it on a demo.
 
-## Simple mode: the dashboard
+## Sign-in and access requests
 
-After sign-in everyone lands on Simple mode's dashboard ("Command centre"), built from
-`GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part):
+The sign-in page is split: the Profitis brand panel (a short header on phones) and the form.
+"Sample data only…" shows only when `DEMO_MODE=true` (`GET /api/auth/me` says so, and nothing
+else about the server, while signed out). **Request access** takes a name, a work email and an
+optional note: a pending request with no account and no role (`POST /api/auth/access-requests`,
+rate limited per address, `ACCESS_REQUEST_RATE_LIMIT_MAX`, default 5 an hour). The answer is the
+same whether or not the email already has an account, so the form cannot be used to find out who
+works here. Administrators see the requests in **Full view → Admin → Access requests** and approve
+one (choosing the roles and a temporary first password, which creates the account through the
+usual user rules) or decline it. On approval the person is emailed (the simulated outbox outside
+Production); the email never contains the password, which the administrator gives them another way.
+Every step is in the audit log.
 
-- **Navigation by role**: Dashboard and Suppliers for everyone (reviewers read only);
-  Invoices (reviewer, approver, payer); Payments (payer, approver); Reconciliation (payer,
-  approver); Reports (approver, admin). Each opens its Simple-mode page or wizard (below).
+**Temporary passwords.** A password an administrator sets, adding a user in Admin > Users,
+approving a request or resetting someone's password, is temporary. At the next sign-in the person must choose their own (**Choose
+your password**) before anything else: until then every role-checked route answers 403 with
+`code: password_change_required`, and only `/api/auth/me`, `/api/auth/password` and sign-out work.
+Unused, it stops working after 72 hours, and the administrator sets a new one (the Users table
+says when it has expired). Audited: `temporary_password_set` (new user or approval), `password_reset`,
+`temporary_password_replaced` and `temporary_password_expired`. The only exception is the
+`create-admin` script, whose administrator keeps the password given on the command line.
+
+## Simple mode: the frame and Home
+
+Every Simple screen has the same frame (`client/src/simple/Shell.jsx`):
+
+- **Sidebar** (navy): the logo, then **Finance agent** with this person's screens, each only for
+  the roles that may open it: Home and Suppliers for everyone (reviewers read only); Invoices,
+  Supplier emails (reviewer, approver, payer); Payments, Bank reconciliation (payer, approver);
+  Month-end report (approver, admin); Settings (administrators, in Full view). Badges show the
+  counts from `GET /api/my-tasks`. **Collapse** leaves the icons (remembered in the browser).
+  On phones the sidebar is a menu the top bar's button opens.
+- **Top bar**: **Search screens and actions** (the **/** key focuses it; it offers only what the
+  role may open, the same rule as the sidebar and the `?screen=` guard), the AI pill (`AI on:
+  <model>` or `AI off`), **Ask the agent**, **+** (Add an invoice, reviewers) and the profile
+  menu (name, roles, Sign out; for administrators also the Simple / Full switch, Load demo month
+  and Reset, which still asks twice).
+
+After sign-in everyone lands on **Home**, built from
+`GET /api/my-tasks` (`server/src/services/myTasks.js`, its `dashboard` part). It fits a
+1280×800 laptop with the decisions list in view:
+
+- **The banner**: the date, the greeting, the person's summary sentence, **Also waiting for
+  you** (supplier emails, queries, bank-detail changes, bank lines, with counts) and their main
+  actions (reviewers: Check the mailbox, Add an invoice).
+- **Alert lines**, only when there is something to act on: bank statement lines to match, and
+  (administrators) payments the agent couldn't schedule, which open to show which and why.
+- **Two columns**: the decisions waiting for this person (approvers: Ready to approve first) and
+  at most two cards: Handled by the agent today (administrators) and Payments in the next 7 days
+  (payers, approvers). **Problems caught, by value** has its own screen (`?screen=problems`),
+  opened from its key figure.
 - **Four key figures**: overdue (amount, count, oldest due date); decisions waiting for you,
   split into ready (the agent found nothing) and need a look; problems caught before payment
   (distinct invoices and their value in the busiest 30 days of the last 90); and handled by
@@ -266,7 +310,7 @@ invoice page". This is a presentation choice: every endpoint keeps its own role 
 - **Ask the agent**: a button in the top bar of every Simple screen opens the existing Ask panel (read-only,
   scoped to the person by the server); an invoice page offers preset questions.
 - **Add an invoice**: a file, **pasted text**, a sample, or the mailbox.
-- **Bank statements** (*Reconciliation*): payers upload a file or paste the text, and process
+- **Bank statements** (*Bank reconciliation*): payers upload a file or paste the text, and process
   again one that could not be reconciled; approvers look.
 - **Payments**: **Payment history** (payers and approvers) with each payment's detail; payers
   draft notices to the supplier, approvers send or discard them. Reviewers get no payment
@@ -286,7 +330,7 @@ filters, the actions offered, the notices, the forced Simple view).
 
 ## Demo script
 
-Sign in as an administrator and press **Load demo month** first. It wipes everything and
+Sign in as an administrator and press **Load demo month** (in the profile menu) first. It wipes everything and
 runs the seven sample invoices through the agent (one of them twice). Then, as people
 would: Priya approves the clean invoice and the received quantity of the pallets invoice
 ($727.10 of $811.80), Sam schedules both payments by cheque (paid outside the system, so
@@ -320,7 +364,7 @@ confidence. With the default 99% minimum reading confidence, an invoice read wit
 (always the case without a Groq key: the basic reader is at most 90% confident) also fails
 "Invoice was read with enough confidence" and goes to **Needs Review** first; approving it
 then needs a note. To demo the statuses above without a Groq key, lower **Minimum invoice
-reading confidence** to 90% under Admin > Agent policy, then process the samples again.
+reading confidence** to 90% under Settings > Invoice checks, then process the samples again.
 
 **2. Supplier emails.** Process each sample.
 
@@ -358,9 +402,9 @@ six steps:
 
 ### Who approves invoices
 
-People do. The agent never approves an invoice and never creates a payment, whatever the
-score or reading confidence. **A 99% match score means eligible for approval review, not
-approval or payment.** See
+People do. The agent never approves an invoice, whatever the score or reading confidence.
+**A 99% match score means eligible for approval review, not approval.** Once an approver has
+approved it, the agent schedules the payment (see "What the agent does on its own" below). See
 "Invoice validation and PO matching" below for the score, the statuses and the actions.
 
 ### Design decisions worth knowing
@@ -384,7 +428,29 @@ approval or payment.** See
   lines a person has to look at, and nothing acts on it.
 - **Failures escalate.** If any step throws (Groq is down, a file cannot be read), the
   remaining work is skipped, nothing is paid or sent, and the item is flagged.
-- **The agent never approves, rejects or pays an invoice.** Missing information (for example no ABN) sends it to Needs Review, never to Rejected.
+- **The agent never approves an invoice.** Missing information (for example no ABN) sends it to Needs Review. The agent rejects only by the fixed rules below, each one an administrator can switch off.
+
+### What the agent does on its own
+
+Five settings in **Settings → Agent automations** (all on by default; `AGENT_AUTOMATION=off`
+starts them off). Each action goes through the same action rules as a person's (roles, notes, the
+status check), is in the audit trail as done by **Agent**, and is on the invoice as "Done by the agent: …".
+The agent cannot approve (`AGENT_NEVER`), and never changes bank details.
+
+| Setting | What the agent does |
+| --- | --- |
+| `autoSchedulePayments` | After an approval, schedules the payment by EFT for the next payment slot, only with verified bank details and enough available balance after what is already scheduled. Otherwise it lists it under "Payments the agent couldn't schedule" (administrators) with the reason. A payer can cancel or reschedule until the bank run sends it. |
+| `autoScheduleMaxAmount` | The largest payment (AUD, default 5,000, `AUTO_SCHEDULE_MAX_AMOUNT`) the agent schedules on its own; equal is still scheduled. A larger approved invoice stays in the payer's Payments to schedule with the reason "Above the automatic payment limit". |
+| `autoRejectDuplicates` | Rejects an invoice with the same supplier and invoice number, or an identical document, as one already received (not rejected, cancelled or failed), with a link to the original. Look-alikes (amount and date) and the same PO alone stay with a person. A delivery slip already fully billed by another invoice: held, and the supplier asked which invoice applies. |
+| `autoSupplierQueries` | For wrong GST, billed more than delivered, a price above the PO and the fully billed slip: sends the drafted query to the supplier's address on file (never one from the invoice), puts the invoice On Hold, at most once per invoice per problem. One reminder after 5 business days without a reply (the daily cron), then it goes to a person. |
+| `autoRecheck` | When a delivery slip (the invoice page's "Record the delivery slip", `POST /api/goods-receipts`, with the slip attached; who may is the `slipRecorderRoles` setting, administrators by default, `SLIP_RECORDER_ROLES`; the invoice then shows "Delivery slip recorded by <name>, <date>" with the file) or a purchase order (administrators, `POST /api/purchase-orders`) is added, checks the held and Needs Review invoices that use it again; if they now pass, they go to Under Review (ready to approve), never to Approved. |
+| `autoRejectUnmatched` | Rejects an invoice with neither a known supplier nor a purchase order match. If it came by email, replies once to the sender (at most one reply per sender per day, never to no-reply addresses), asking them to resend quoting the PO number, with no invoice details. An administrator can reopen it. |
+
+The agent acts only on readings it trusts: when the AI reader failed, the invoice was read from an
+image, it may not be an invoice, or the reading is below the confidence floor, it rejects only an
+identical document and emails nobody. Approving, bank-detail changes, supplier emails about bank
+details, statement lines it can't match, supplier replies and anything a rule can't decide stay with
+people. Administrators see **Handled by the agent today** on the dashboard (`GET /api/automation`).
 - **Part approvals follow through.** Approving the received quantity only approves the lower
   amount, the payment is scheduled for it, the bank match expects that amount, and a supplier who asks is told the invoice
   was approved for the quantity received.
@@ -458,6 +524,11 @@ variables are only the initial defaults, used to create it the first time it is 
   first, it is refused (409) and the screen reloads their values.
 - Every change is in the audit log (subject `settings`): each old and new value, who, and
   the reason. The Settings tab shows the latest changes.
+- The Settings tab, laid out: a summary at the top (automations on, the automatic payment
+  limit, the match and confidence thresholds), then two collapsible cards, **Invoice checks**
+  and **Agent automations** (which are open is remembered in the browser). Each setting has
+  one line of help, with the rest, its range and its default under **More**. The reason,
+  **Save** and **Undo changes** appear in a bar at the bottom once something has changed.
 - The values are laid over the same `config.policy` object the agents use, so there is
   one policy. Every warm instance re-reads them at most every 5 seconds; the instance that
   saved applies them at once. `GET /api/status` serves the live values and version.

@@ -8,6 +8,7 @@ const UNREACHABLE = 'Cannot reach the server. Locally, check that the API is run
 
 // Fired when the server says the session has ended, so the app shows the sign-in page.
 export const SIGNED_OUT = 'foa:signed-out';
+export const PASSWORD_CHANGE = 'foa:password-change-required';
 
 async function request(path, options = {}) {
   let res;
@@ -29,6 +30,8 @@ async function request(path, options = {}) {
     /* not JSON: handled below */
   }
   if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(SIGNED_OUT));
+  // Signed in with a temporary password: the app shows "Choose your password" (App.jsx).
+  if (res.status === 403 && data?.code === 'password_change_required') window.dispatchEvent(new Event(PASSWORD_CHANGE));
   if (!res.ok) {
     const err = new Error(data?.error || (res.status >= 500 ? UNREACHABLE : `The request failed (${res.status}).`));
     err.status = res.status; // e.g. 409: the record changed since it was shown
@@ -83,6 +86,18 @@ export const api = {
   // Simple mode: the signed-in person's tasks, briefing and month; one invoice's state in plain words.
   myTasks: () => request('/my-tasks'),
   invoiceState: (id) => request(`/invoices/${id}/state`),
+  // A delivery slip that arrived (reviewers): { poNumber, receivedOn, lines: [{ sku, qty }] }. The agent checks the waiting invoices again.
+  // A delivery slip recorded in the app, with the slip attached (multipart: file + fields; lines as JSON).
+  recordGoodsReceipt: (body, file) => {
+    const form = new FormData();
+    form.append('poNumber', body.poNumber);
+    form.append('receivedOn', body.receivedOn);
+    form.append('lines', JSON.stringify(body.lines || []));
+    if (file) form.append('file', file);
+    return request('/goods-receipts', { method: 'POST', body: form });
+  },
+  // Administrators: what the agent did on its own today, the payments it could not schedule, its switches.
+  automation: () => request('/automation'),
 
   // The assistant (any role): a question, or a choice from its options. Read-only.
   ask: (body) => request('/orchestrator/ask', json(body)),
@@ -96,6 +111,11 @@ export const api = {
 
   // Administration
   users: () => request('/admin/users'),
+  // "Request access" from the sign-in page (signed out), and the administrators' decisions.
+  requestAccess: (body) => request('/auth/access-requests', json(body)),
+  accessRequests: () => request('/admin/access-requests'),
+  approveAccessRequest: (id, body) => request(`/admin/access-requests/${id}/approve`, json(body)),
+  declineAccessRequest: (id, reason) => request(`/admin/access-requests/${id}/decline`, json({ reason })),
   createUser: (body) => request('/admin/users', json(body)),
   updateUser: (id, body) => request(`/admin/users/${id}`, json(body, 'PATCH')),
   resetPassword: (id, password) => request(`/admin/users/${id}/password`, json({ password })),

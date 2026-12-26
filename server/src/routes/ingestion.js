@@ -50,7 +50,7 @@ export function registerIngestionPublicRoutes(api) {
       } catch {
         return back({ ingestion: 'error', code: 'config' });
       }
-      if (!req.user || !hasRole(req.user, 'admin')) return back({ ingestion: 'error', provider, code: 'signin' });
+      if (!req.user || req.user.mustChangePassword || !hasRole(req.user, 'admin')) return back({ ingestion: 'error', provider, code: 'signin' });
       try {
         await ingestion().completeConnect(provider, { code: req.query.code, state: req.query.state, error: req.query.error }, req.user);
         return back({ ingestion: 'connected', provider });

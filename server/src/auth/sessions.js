@@ -57,7 +57,15 @@ export async function createSession(userId, { ttlHours, now = new Date() }) {
 }
 
 // The public view of a user: never the password hash or lockout counters.
-export const publicUser = (u) => ({ id: String(u._id), email: u.email, name: u.name, roles: [...(u.roles || [])], active: u.active !== false });
+export const publicUser = (u) => ({
+  id: String(u._id),
+  email: u.email,
+  name: u.name,
+  roles: [...(u.roles || [])],
+  active: u.active !== false,
+  // A temporary password (set by an administrator): nothing but choosing a new one until then.
+  mustChangePassword: Boolean(u.temporaryPassword),
+});
 
 /**
  * The signed-in user for a token, or null when the token is unknown, the

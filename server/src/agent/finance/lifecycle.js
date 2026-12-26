@@ -186,6 +186,15 @@ export const ACTIONS = {
   close_recovery: { label: 'Close recovery', from: ['payment_completed'], to: null, note: 'required', role: 'approver' },
 };
 
+// The agent's own account (services/automation.js). It may only reject, put on hold, process
+// again or schedule a payment, with the roles those need; whatever its roles, it never
+// approves, clears a duplicate, reopens, reverses, cancels or records anything. Checked here,
+// before anything changes, so no code path can make it approve.
+export const AGENT_ID = 'system:agent';
+export const AGENT_MAY = Object.freeze(['reject', 'hold', 'rerun', 'schedule_payment']);
+export const AGENT_NEVER = 'The agent never does this on its own: a person must.';
+export const isAgent = (actor) => String(actor?.id ?? '') === AGENT_ID;
+
 export class ActionError extends Error {
   // `extra`: more for the client, for example { suggestion: { date, time } }.
   constructor(status, message, extra = null) {
@@ -302,6 +311,7 @@ export function assertAction(invoice, actionId, input, ctx = {}) {
   if (!a) throw new ActionError(400, 'Unknown action.');
   const problem = actorProblem(ctx.actor);
   if (problem) throw new ActionError(problem.status, problem.message);
+  if (isAgent(ctx.actor) && !AGENT_MAY.includes(actionId)) throw new ActionError(403, AGENT_NEVER);
   const who = String(ctx.actor.name).trim();
   const actorId = String(ctx.actor.id);
   if (!effectiveRoles(ctx.actor.roles).includes(a.role)) throw new ActionError(403, `You need the ${a.role} role to ${a.label.toLowerCase()}.`);

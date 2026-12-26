@@ -125,7 +125,9 @@ async function loadSamples(timeline, reader) {
   const act = async (when, sampleId, action, input, actor = DEMO_APPROVER) => {
     timeline.at(when);
     try {
-      await performInvoiceAction(ids[sampleId], action, input, actor);
+      // People's steps last month: the agent's automations do not follow them (the payments
+      // stay the Cheques the bank statement matches). Its own checks above did run them.
+      await performInvoiceAction(ids[sampleId], action, input, actor, { automate: false });
     } catch {
       /* not in a state that allows this action */
     }
