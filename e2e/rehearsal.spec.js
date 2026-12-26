@@ -246,6 +246,9 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
             headers: { 'x-foa-request': '1', origin: ORIGIN },
           });
           if (!res.ok()) throw new Error(`${role} could not sign in (HTTP ${res.status()})`);
+          // The account's real name (the Preview's people are not the demo's Ada, Rita, Priya and Sam).
+          const name = (await res.json())?.user?.name;
+          if (!name) throw new Error(`${role}: the sign-in answer has no name`);
           // Tracing starts after sign-in, so the password is never in a trace.
           await context.tracing.start({ screenshots: true, snapshots: true, title: role });
           const page = await context.newPage();
@@ -257,13 +260,15 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
             if (new URL(r.url()).pathname.startsWith('/api/') && !/ABORTED|cancel/i.test(why))
               record.problem(role, `Request failed: ${r.method()} ${new URL(r.url()).pathname} (${why})`);
           });
-          people[role] = { context, page };
+          people[role] = { context, page, name };
           await home(page);
         },
         { hard: true, page: null },
       );
     }
     const { admin: { page: ada } = {}, reviewer: { page: rita } = {}, approver: { page: priya } = {}, payer: { page: sam } = {} } = people;
+    const nameOf = (role) => people[role]?.name || role;
+    const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     // ===== admin setup =====
     await step(
@@ -580,7 +585,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     });
     await step(
       'reviewer',
-      `HOS-10560: Decide has no Approve; ${SLIP_ROLES.includes('reviewer') ? 'Rita records' : 'Rita can’t record its delivery slip (Settings), Ada records'} it with the slip attached; the agent checks it again`,
+      `HOS-10560: Decide has no Approve; ${SLIP_ROLES.includes('reviewer') ? `${nameOf('reviewer')} records` : `${nameOf('reviewer')} can’t record its delivery slip (Settings), ${nameOf('admin')} records`} it with the slip attached; the agent checks it again`,
       async () => {
         await openFromDashboard(rita, 'HOS-10560');
         await rita.getByRole('button', { name: 'Decide' }).click();
@@ -610,7 +615,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     );
     await step('approver', 'HOS-10560: the review shows "Delivery slip recorded by …" with the attached file', async () => {
       await openInvoicePage(priya, 'HOS-10560');
-      const who = SLIP_ROLES.includes('reviewer') ? 'Rita' : 'Ada';
+      const who = escapeRe(nameOf(SLIP_ROLES.includes('reviewer') ? 'reviewer' : 'admin'));
       await expect(priya.locator('.documents-notes li[data-kind=delivery_slip]')).toContainText(
         new RegExp(`^Delivery slip recorded by ${who}.*, \\d{1,2} \\w{3} \\d{4} \\(HOS-10560-delivery-slip\\.pdf\\)\\.$`),
       );
