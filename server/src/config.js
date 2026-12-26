@@ -121,6 +121,8 @@ export const config = {
     maxFailedLogins: num(process.env.LOGIN_MAX_FAILURES, 5),
     lockMinutes: num(process.env.LOGIN_LOCK_MINUTES, 15),
     loginRateLimit: { windowMinutes: num(process.env.LOGIN_RATE_LIMIT_WINDOW_MINUTES, 15), max: num(process.env.LOGIN_RATE_LIMIT_MAX, 20) },
+    // "Request access" on the sign-in page, per address per hour.
+    accessRequestRateLimit: { max: num(process.env.ACCESS_REQUEST_RATE_LIMIT_MAX, 5) },
   },
 
   // Payment scheduling and execution (see agent/finance/businessDays.js and
@@ -196,6 +198,20 @@ export const config = {
     // Goods invoiced against a PO with no delivery slip (goods receipt) go to Needs Review and cannot be
     // approved (matching.js). An administrator can switch it off in Settings (services/policySettings.js).
     requireDeliverySlip: true,
+    // What the agent does on its own (services/automation.js), each an administrator's switch in
+    // Settings, on by default. AGENT_AUTOMATION=off makes "off" the default instead (the tests do).
+    autoSchedulePayments: process.env.AGENT_AUTOMATION !== 'off',
+    autoRejectDuplicates: process.env.AGENT_AUTOMATION !== 'off',
+    autoSupplierQueries: process.env.AGENT_AUTOMATION !== 'off',
+    autoRecheck: process.env.AGENT_AUTOMATION !== 'off',
+    autoRejectUnmatched: process.env.AGENT_AUTOMATION !== 'off',
+    // The agent schedules a payment on its own only up to this amount (AUD); a larger one goes to a payer.
+    autoScheduleMaxAmount: num(process.env.AUTO_SCHEDULE_MAX_AMOUNT, 5000),
+    // Who may record a delivery slip in the app (with the slip attached). Administrators hold every role.
+    slipRecorderRoles: (process.env.SLIP_RECORDER_ROLES || 'admin')
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean),
   },
 
   // Automatic invoice ingestion from a mailbox (see docs/ingestion.md). Off

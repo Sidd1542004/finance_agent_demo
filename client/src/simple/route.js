@@ -22,6 +22,7 @@ export const SCREENS = [
   'email', // one supplier email (id)
   'reconcile', // bank reconciliation, one line at a time
   'reports', // the month-end report and the daily summary
+  'problems', // the problems caught before payment, by value (from Home's key figure)
 ];
 const NEEDS_ID = ['review', 'email', 'invoice'];
 const NEEDS_ABN = ['bank-change', 'propose-bank'];

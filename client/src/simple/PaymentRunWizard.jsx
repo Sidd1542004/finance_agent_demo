@@ -51,7 +51,7 @@ export default function PaymentRunWizard({ route, go, user, onError, onExit }) {
         status: inv.status,
         allowed: can.allowed,
         reason: can.reason,
-        warnings: paymentWarnings({ supplier, openQuery: open, now }),
+        warnings: paymentWarnings({ supplier, openQuery: open, now, agentReason: inv.automation?.scheduleProblem?.reason || null }),
         verifiedMethods: supplier?.beneficiary?.methods || [],
         abn: supplier?.abn || null,
         canPropose: Boolean(supplier && !supplier.pending),

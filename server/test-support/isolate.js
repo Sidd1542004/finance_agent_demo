@@ -26,6 +26,7 @@ export const TEST_SETTINGS = Object.freeze({
   RATE_LIMIT_MAX: '0',
   RATE_LIMIT_WINDOW_MINUTES: '',
   LOGIN_RATE_LIMIT_MAX: '0',
+  ACCESS_REQUEST_RATE_LIMIT_MAX: '0',
   LOGIN_RATE_LIMIT_WINDOW_MINUTES: '',
   REQUEST_BUDGET_SECONDS: '',
   CRON_SECRET: 'test-cron-secret-0123456789-abcdefgh',
@@ -40,6 +41,10 @@ export const TEST_SETTINGS = Object.freeze({
   APPROVERS: '',
   PAYERS: '',
   SEGREGATE_DUTIES: 'false',
+  // The agent's automations start off in the tests; the tests of each automation switch it on in Settings.
+  AGENT_AUTOMATION: 'off',
+  AUTO_SCHEDULE_MAX_AMOUNT: '5000',
+  SLIP_RECORDER_ROLES: 'admin',
   COMPANY_NAME: '',
   MATCH_THRESHOLD: '',
   MIN_CONFIDENCE: '',

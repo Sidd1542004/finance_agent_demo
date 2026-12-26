@@ -11,6 +11,7 @@ import { listPayments, getPayment } from '../services/listings.js';
 import { simBank, paymentExecutor, paymentNotices, emailDelivery } from '../services/paymentSystem.js';
 import { paymentCalendar } from '../services/invoices.js';
 import { SimBankError, SCENARIOS } from '../bank/simBank.js';
+import { tick as automationTick } from '../services/automation.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
@@ -27,8 +28,17 @@ const bankCall = async (fn) => {
 // On the cron router (routes/cron.js), behind its CRON_SECRET guard: /api/cron/tick.
 export function registerPaymentCron(router) {
   // Called every few minutes by an external scheduler (or Vercel Cron, daily on Hobby).
+  // The same tick sends the agent's reminders to suppliers who have not replied (services/automation.js).
+  // A failure there never stops the payments.
   const tick = wrap(async (req, res) => {
-    res.json(await paymentExecutor.tick({ trigger: 'cron' }));
+    const payments = await paymentExecutor.tick({ trigger: 'cron' });
+    let automation;
+    try {
+      automation = await automationTick();
+    } catch (err) {
+      automation = { error: String(err?.message || err).slice(0, 300) };
+    }
+    res.json({ ...payments, automation });
   });
   router.get('/tick', tick);
   router.post('/tick', tick);

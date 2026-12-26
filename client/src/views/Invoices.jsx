@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AgentDone, scheduleProblemText } from '../simple/agentDone.js';
 import { api } from '../api.js';
 import {
   money,
@@ -545,6 +546,13 @@ function Detail({ data, fresh, busy, onAct, user, onReload, onError }) {
 
       <Outcome invoice={invoice} payment={payment} />
 
+      {scheduleProblemText(invoice) && (
+        <p className="banner" role="note">
+          {scheduleProblemText(invoice)}
+        </p>
+      )}
+      <AgentDone invoice={invoice} />
+
       <Actions data={data} busy={busy} onAct={onAct} user={user} />
 
       {hasVariance(invoice) && <Disputes key={invoice._id} invoiceId={invoice._id} user={user} onError={onError} />}
@@ -836,8 +844,8 @@ export function Documents({ invoiceId, documents }) {
         {buttons
           .filter((b) => b.note)
           .map((b) => (
-            <li key={b.kind} className="hint">
-              {b.label}: {b.note}
+            <li key={b.kind} className="hint" data-kind={b.kind}>
+              {b.sentence ? b.note : `${b.label}: ${b.note}`}
             </li>
           ))}
       </ul>

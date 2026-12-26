@@ -16,6 +16,11 @@ export const COMMAND_LINE_ACTOR = systemActor({ id: 'system:command-line', name:
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const LOGIN_FAILED = 'The email or password is incorrect.';
+// A password an administrator sets (approving an access request, resetting one) is temporary.
+export const TEMPORARY_PASSWORD_HOURS = 72;
+export const TEMPORARY_EXPIRED = `This temporary password has expired (it worked for ${TEMPORARY_PASSWORD_HOURS} hours). Ask an administrator to set a new one.`;
+const temporaryUntil = (now = new Date()) => new Date(now.getTime() + TEMPORARY_PASSWORD_HOURS * 3600000);
+const temporaryExpired = (user, now = new Date()) => Boolean(user.temporaryPassword && user.temporaryPasswordExpiresAt && user.temporaryPasswordExpiresAt <= now);
 
 const cleanEmail = (email) =>
   String(email || '')
@@ -38,7 +43,10 @@ export function cleanRoles(roles) {
 const actorOf = (by) => ({ actor: by.name, actorId: by.id });
 
 // `by`: an authenticated administrator, or SETUP_ACTOR / COMMAND_LINE_ACTOR.
-export async function createUser({ email, name, password, roles = [] }, by) {
+// `temporary`: the password is temporary (Admin > Users and approved access requests; not the
+// create-admin script): the person chooses
+// their own at first sign-in, and it expires after TEMPORARY_PASSWORD_HOURS unused.
+export async function createUser({ email, name, password, roles = [], temporary = false }, by) {
   requireActor(by, 'admin');
   const e = cleanEmail(email);
   const n = cleanName(name);
@@ -49,12 +57,28 @@ export async function createUser({ email, name, password, roles = [] }, by) {
   const r = cleanRoles(roles);
   let user;
   try {
-    user = await User.create({ email: e, name: n, passwordHash: await hashPassword(password), roles: r, createdBy: by.system ? null : by.id, passwordChangedAt: new Date() });
+    user = await User.create({
+      email: e,
+      name: n,
+      passwordHash: await hashPassword(password),
+      roles: r,
+      createdBy: by.system ? null : by.id,
+      passwordChangedAt: new Date(),
+      ...(temporary ? { temporaryPassword: true, temporaryPasswordExpiresAt: temporaryUntil() } : {}),
+    });
   } catch (err) {
     if (err?.code === 11000) throw new HttpError(409, 'A user with that email already exists.');
     throw err;
   }
   await recordAudit({ subjectKind: 'user', subjectId: user._id, ...actorOf(by), action: 'user_created', to: r.join(',') || 'no roles', detail: `${n} <${e}>` });
+  if (temporary)
+    await recordAudit({
+      subjectKind: 'user',
+      subjectId: user._id,
+      ...actorOf(by),
+      action: 'temporary_password_set',
+      detail: `A temporary first password, to be changed at first sign-in. It expires ${user.temporaryPasswordExpiresAt.toISOString()} if unused.`,
+    });
   return publicUser(user);
 }
 
@@ -82,6 +106,18 @@ export async function authenticate(email, password, { maxFailedLogins, lockMinut
     }
     throw new HttpError(401, LOGIN_FAILED);
   }
+  // The right temporary password, too late: refused (only someone who knows it learns this).
+  if (temporaryExpired(user, now)) {
+    await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0 } });
+    await recordAudit({
+      subjectKind: 'user',
+      subjectId: user._id,
+      actor: 'System',
+      action: 'temporary_password_expired',
+      reason: 'Signed in with a temporary password after it expired.',
+    });
+    throw new HttpError(401, TEMPORARY_EXPIRED);
+  }
   await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: now } });
   return publicUser(user);
 }
@@ -92,6 +128,8 @@ export async function listUsers() {
     lastLoginAt: u.lastLoginAt,
     createdAt: u.createdAt,
     locked: Boolean(u.lockedUntil && u.lockedUntil > new Date()),
+    temporaryPasswordExpiresAt: u.temporaryPassword ? u.temporaryPasswordExpiresAt : null,
+    temporaryPasswordExpired: temporaryExpired(u),
   }));
 }
 
@@ -146,27 +184,65 @@ async function assertAnotherAdmin(exceptId) {
   if (!others) throw new HttpError(409, 'At least one active administrator must remain.');
 }
 
-/** An administrator sets a new password for someone. Signs them out everywhere. */
+/**
+ * An administrator sets a new password for someone. Signs them out everywhere. The password
+ * is temporary: they choose their own at the next sign-in, and it expires after 72 hours unused.
+ */
 export async function resetPassword(id, password, by) {
   requireActor(by, 'admin');
   const user = await findUser(id);
   const problem = passwordProblem(password);
   if (problem) throw new HttpError(400, problem);
-  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null } });
+  const expires = temporaryUntil();
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        passwordHash: await hashPassword(password),
+        passwordChangedAt: new Date(),
+        failedLogins: 0,
+        lockedUntil: null,
+        temporaryPassword: true,
+        temporaryPasswordExpiresAt: expires,
+      },
+    },
+  );
   await revokeUserSessions(user._id);
-  await recordAudit({ subjectKind: 'user', subjectId: user._id, ...actorOf(by), action: 'password_reset', detail: 'Password set by an administrator. Signed out everywhere.' });
+  await recordAudit({
+    subjectKind: 'user',
+    subjectId: user._id,
+    ...actorOf(by),
+    action: 'password_reset',
+    detail: `Temporary password set by an administrator, to be changed at the next sign-in; it expires ${expires.toISOString()} if unused. Signed out everywhere.`,
+  });
 }
 
-/** A user changes their own password. Other sessions are signed out. */
+/** A user changes their own password (a temporary one included). Other sessions are signed out. Returns the user. */
 export async function changeOwnPassword(user, current, next) {
   requireActor(user);
   const doc = await findUser(user.id);
+  if (temporaryExpired(doc)) throw new HttpError(401, TEMPORARY_EXPIRED);
   if (!(await verifyPassword(String(current ?? ''), doc.passwordHash))) throw new HttpError(400, 'The current password is incorrect.');
   const problem = passwordProblem(next);
   if (problem) throw new HttpError(400, problem);
-  await User.updateOne({ _id: doc._id }, { $set: { passwordHash: await hashPassword(next), passwordChangedAt: new Date() } });
+  if (String(next) === String(current))
+    throw new HttpError(400, doc.temporaryPassword ? 'Choose a new password, not the temporary one.' : 'Choose a new password, not the current one.');
+  const wasTemporary = Boolean(doc.temporaryPassword);
+  const updated = await User.findByIdAndUpdate(
+    doc._id,
+    { $set: { passwordHash: await hashPassword(next), passwordChangedAt: new Date(), temporaryPassword: false, temporaryPasswordExpiresAt: null } },
+    { new: true },
+  ).lean();
   await revokeUserSessions(doc._id, user.sessionId);
-  await recordAudit({ subjectKind: 'user', subjectId: doc._id, actor: user.name, actorId: user.id, action: 'password_changed' });
+  await recordAudit({
+    subjectKind: 'user',
+    subjectId: doc._id,
+    actor: user.name,
+    actorId: user.id,
+    action: wasTemporary ? 'temporary_password_replaced' : 'password_changed',
+    ...(wasTemporary ? { detail: 'Chose their own password in place of the temporary one.' } : {}),
+  });
+  return publicUser(updated);
 }
 
 export const userCount = () => User.estimatedDocumentCount();

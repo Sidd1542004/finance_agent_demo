@@ -28,6 +28,18 @@ async function signedIn(email) {
   return c;
 }
 
+// A user an administrator adds gets a temporary password: they sign in with it once and choose PASSWORD.
+const FIRST = 'a temporary first password';
+async function addUser(admin, body) {
+  const r = await admin.post('/api/admin/users', { ...body, password: FIRST });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const c = client(server.base);
+  assert.equal((await c.post('/api/auth/login', { email: body.email, password: FIRST })).status, 200);
+  const chosen = await c.post('/api/auth/password', { currentPassword: FIRST, newPassword: PASSWORD });
+  assert.equal(chosen.status, 200, JSON.stringify(chosen.data));
+  return r.data;
+}
+
 test('first administrator: setup needs the token, works once, and signs the admin in', async () => {
   const anon = client(server.base);
   const me = await anon.get('/api/auth/me');
@@ -123,8 +135,7 @@ test('roles are enforced on the server, and the session decides who acted', asyn
     ['app@test.example', 'Priya Approver', ['approver']],
     ['pay@test.example', 'Sam Payer', ['payer']],
   ]) {
-    const r = await admin.post('/api/admin/users', { email, name, password: PASSWORD, roles });
-    assert.equal(r.status, 201, JSON.stringify(r.data));
+    await addUser(admin, { email, name, roles });
   }
   const reviewer = await signedIn('rev@test.example');
   const approver = await signedIn('app@test.example');
@@ -160,7 +171,7 @@ test('roles are enforced on the server, and the session decides who acted', asyn
 
 test('signing out, deactivation and password resets end sessions', async () => {
   const admin = await signedIn('admin@test.example');
-  const user = (await admin.post('/api/admin/users', { email: 'temp@test.example', name: 'Tess Temp', password: PASSWORD, roles: ['reviewer'] })).data;
+  const user = await addUser(admin, { email: 'temp@test.example', name: 'Tess Temp', roles: ['reviewer'] });
   const temp = await signedIn('temp@test.example');
   const stolen = temp.cookie;
   assert.equal((await temp.get('/api/invoices')).status, 200);
@@ -182,7 +193,7 @@ test('signing out, deactivation and password resets end sessions', async () => {
 
 test('role changes take effect immediately; unknown roles are refused', async () => {
   const admin = await signedIn('admin@test.example');
-  const u = (await admin.post('/api/admin/users', { email: 'grow@test.example', name: 'Gus Grow', password: PASSWORD, roles: [] })).data;
+  const u = await addUser(admin, { email: 'grow@test.example', name: 'Gus Grow', roles: [] });
   const gus = await signedIn('grow@test.example');
   assert.equal((await gus.post('/api/invoices', { sampleId: 'clean' })).status, 403);
   assert.equal((await admin.patch(`/api/admin/users/${u.id}`, { roles: ['reviewer'] })).status, 200);

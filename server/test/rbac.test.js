@@ -33,10 +33,13 @@ const both = await t.signIn('approverPayer'); // approver + payer
 const idOf = (key) => String(t.users[key].id ?? t.users[key]._id);
 
 // An account with no role, created the normal way by an administrator.
-const created = await admin.post('/api/admin/users', { email: 'nobody@test.example', name: 'Nora Norole', password: PASSWORD, roles: [] });
+// Its first password is temporary: Nora signs in with it and chooses her own.
+const FIRST = 'a temporary first password';
+const created = await admin.post('/api/admin/users', { email: 'nobody@test.example', name: 'Nora Norole', password: FIRST, roles: [] });
 assert.equal(created.status, 201, JSON.stringify(created.data));
 const noRole = t.client();
-assert.equal((await noRole.post('/api/auth/login', { email: 'nobody@test.example', password: PASSWORD })).status, 200);
+assert.equal((await noRole.post('/api/auth/login', { email: 'nobody@test.example', password: FIRST })).status, 200);
+assert.equal((await noRole.post('/api/auth/password', { currentPassword: FIRST, newPassword: PASSWORD })).status, 200);
 
 const NOT_ADMIN = { reviewer, approver, payer, both };
 const EVERY_ROLE = { reviewer, approver, payer, admin, both };

@@ -8,6 +8,7 @@ import { decideOptions, isConflict } from './review.js';
 import { statusSentence } from './plain.js';
 import { STATUS_FILTERS, filterInvoices, pageActions, askPresets } from './browse.js';
 import { AskPanel } from './AskPanel.jsx';
+import { canRecordSlip, slipLines, slipBody, slipResultText, slipFileProblem, SLIP_ACCEPT } from './agentDone.js';
 
 // The invoices page (reviewers, approvers, payers): the person's queue, then every
 // invoice they may see, searchable by number or supplier and filtered by status.
@@ -59,7 +60,7 @@ export function InvoicesPage({ data, user, onReview, onOpen, onAdd, onEmails, on
           )}
         </div>
       </div>
-      {rows.length > 0 && <Decisions rows={rows} onReview={onReview} onReviewAll={() => rows[0] && onReview(rows[0].id)} />}
+      {rows.length > 0 && <Decisions rows={rows} user={user} onReview={onReview} onReviewAll={() => rows[0] && onReview(rows[0].id)} />}
       <section className="cc-card" aria-labelledby="all-invoices">
         <h2 id="all-invoices">All invoices</h2>
         <div className="flow-fields browse-filters">
@@ -259,9 +260,91 @@ export function InvoicePage({ route, user, onError, onExit, onReview }) {
               </div>
             )}
           </section>
+          {canRecordSlip(detail, user) && (
+            <RecordSlip
+              detail={detail}
+              onDone={async (text) => {
+                setMessage({ ok: true, text });
+                await load();
+              }}
+              onError={onError}
+            />
+          )}
           <AskPanel presets={askPresets(inv)} onError={onError} compact />
         </aside>
       </div>
     </div>
+  );
+}
+
+// A delivery slip that arrived after the invoice (reviewers): the quantities received on its
+// purchase order. Recording it makes the agent check the waiting invoices again
+// (POST /api/goods-receipts; the server checks the role and the lines, and audits it).
+function RecordSlip({ detail, onDone, onError }) {
+  const lines = slipLines(detail);
+  const poNumber = detail.po.poNumber;
+  const [open, setOpen] = useState(false);
+  const [receivedOn, setReceivedOn] = useState(new Date().toISOString().slice(0, 10));
+  const [qty, setQty] = useState(() => Object.fromEntries(lines.map((l) => [l.sku, String(l.ordered)])));
+  const [busy, setBusy] = useState(false);
+  const [file, setFile] = useState(null);
+  const body = slipBody(poNumber, receivedOn, qty);
+  const fileProblem = slipFileProblem(file);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const result = await api.recordGoodsReceipt(body, file);
+      setOpen(false);
+      await onDone(slipResultText(result));
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="cc-card cc-side" aria-labelledby="inv-slip">
+      <h2 id="inv-slip">Delivery slip arrived?</h2>
+      <p className="cc-muted">
+        No delivery slip is recorded for {poNumber}, so the agent could not confirm the goods arrived. Record it, with the slip attached, and the agent checks this invoice again.
+      </p>
+      {!open ? (
+        <button type="button" className="cc-btn" onClick={() => setOpen(true)}>
+          Record the delivery slip
+        </button>
+      ) : (
+        <div className="flow-form">
+          <label>
+            <span className="field-label">Received on</span>
+            <input type="date" value={receivedOn} max={new Date().toISOString().slice(0, 10)} onChange={(ev) => setReceivedOn(ev.target.value)} />
+          </label>
+          <label>
+            <span className="field-label">The delivery slip (PDF, JPG or PNG, required)</span>
+            <input type="file" accept={SLIP_ACCEPT} aria-label="Delivery slip file" onChange={(ev) => setFile(ev.target.files?.[0] || null)} />
+            {file && fileProblem ? (
+              <span className="form-hint" role="alert">
+                {fileProblem}
+              </span>
+            ) : null}
+          </label>
+          {lines.map((l) => (
+            <label key={l.sku}>
+              <span className="field-label">
+                {l.description} ({l.sku}), {l.ordered} ordered: quantity received
+              </span>
+              <input type="number" min="0" step="1" inputMode="numeric" value={qty[l.sku] ?? ''} onChange={(ev) => setQty((q) => ({ ...q, [l.sku]: ev.target.value }))} />
+            </label>
+          ))}
+          <div className="flow-buttons">
+            <button type="button" className="cc-btn" onClick={() => setOpen(false)} disabled={busy}>
+              Back
+            </button>
+            <button type="button" className="cc-btn cc-btn-primary" onClick={save} disabled={busy || !body.lines.length || !receivedOn || Boolean(fileProblem)}>
+              {busy ? 'Recording…' : 'Record it'}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

@@ -3,7 +3,7 @@
 // is sent on every request but never printed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import preflight, { isVercelProtection } from '../lib/preflight.js';
+import preflight, { isVercelProtection, AUTOMATION_KEYS } from '../lib/preflight.js';
 
 const BASE = 'https://finance-agent-git-feature-x-team.vercel.app';
 const TOKEN = 'bypass-secret-0123456789abcdef';
@@ -36,7 +36,7 @@ async function run(answer, { token = TOKEN } = {}) {
   console.log = (...a) => printed.push(a.join(' '));
   try {
     await preflight();
-    return { error: null, requests, printed };
+    return { error: null, requests, printed, env: { ...process.env } };
   } catch (error) {
     return { error, requests, printed };
   } finally {
@@ -85,7 +85,7 @@ test("Vercel's bypass-cookie redirect is followed; every request carries the byp
   assert.equal(error, null);
   assert.deepEqual(
     requests.map((r) => `${r.method} ${new URL(r.url).pathname}`),
-    ['GET /api/health', 'GET /api/health', 'POST /api/auth/login', 'GET /api/status'],
+    ['GET /api/health', 'GET /api/health', 'POST /api/auth/login', 'GET /api/status', 'GET /api/settings/policy'],
   );
   for (const r of requests) {
     assert.equal(r.headers['x-vercel-protection-bypass'], TOKEN);
@@ -93,7 +93,7 @@ test("Vercel's bypass-cookie redirect is followed; every request carries the byp
   }
   for (const r of requests.slice(1)) assert.match(r.headers.cookie, /_vercel_jwt=jwt1/);
   assert.match(requests[3].headers.cookie, /foa_session=abc/);
-  assert.deepEqual(printed, [`Rehearsing ${BASE} (demo mode, AI reader off).`]);
+  assert.deepEqual(printed, [`Rehearsing ${BASE} (demo mode, AI reader off, agent automations off, readings not trusted).`]);
   assert.ok(!printed.join('\n').includes(TOKEN));
 });
 
@@ -108,4 +108,19 @@ test('isVercelProtection: only Vercel answers count', () => {
   assert.equal(isVercelProtection(html(401, 'Unauthorized'), 'Unauthorized'), false);
   assert.equal(isVercelProtection(html(401, ''), '<title>Authentication Required</title>'), true);
   assert.equal(isVercelProtection(new Response(null, { status: 307, headers: { location: '/api/health' } })), false);
+});
+
+const policyAnswer = (values) => json(200, { fields: Object.entries(values).map(([key, value]) => ({ key, value })) });
+const ALL = (v) => Object.fromEntries(AUTOMATION_KEYS.map((k) => [k, v]));
+
+test("the agent's automations and the confidence floor are read from Settings", async () => {
+  const on = await run((path, init) => (path === '/api/settings/policy' ? policyAnswer({ ...ALL(true), confidenceFloor: 85 }) : healthy(path, init)));
+  assert.equal(on.error, null);
+  assert.equal(on.env.REHEARSAL_AUTOMATION, 'on');
+  assert.equal(on.env.REHEARSAL_TRUSTED, 'yes');
+  const off = await run((path, init) => (path === '/api/settings/policy' ? policyAnswer({ ...ALL(false), confidenceFloor: 99 }) : healthy(path, init)));
+  assert.equal(off.env.REHEARSAL_AUTOMATION, 'off');
+  assert.equal(off.env.REHEARSAL_TRUSTED, 'no');
+  const mixed = await run((path, init) => (path === '/api/settings/policy' ? policyAnswer({ ...ALL(true), autoRecheck: false }) : healthy(path, init)));
+  assert.match(mixed.error.message, /some of the agent's automations are on and some off/);
 });

@@ -19,7 +19,7 @@ import { createInvoiceActions, PAYMENT_METHODS } from './invoiceActions.js';
 import { createCalendar } from '../agent/finance/businessDays.js';
 import { BANK_METHODS } from '../agent/finance/beneficiary.js';
 import { documentsFor } from './invoiceDocuments.js';
-import { policySnapshot } from './policySettings.js';
+import { policySnapshot, maySlipRecord } from './policySettings.js';
 import { paymentFor, transactionFor, noticeFor } from './bankViews.js';
 
 // When bank payments may run: business days, bank holidays, cut-off, in TIME_ZONE.
@@ -58,11 +58,26 @@ const defaultAgent = createInvoiceAgent({ ...agentParts, extract: extractor.extr
 /** Read invoice text with the configured reader (and its fallback): { reading, fellBack }. See invoiceAgent.js read. */
 export const readInvoiceText = (text) => defaultAgent.read(text);
 
+// What the agent does on its own after its checks and after an approval (services/automation.js
+// sets these when it is loaded; it imports this file, so it is not imported here). Never throws
+// into the caller: a failed automation leaves the invoice where the agent or the person put it.
+export const automationHooks = { afterAgent: null, afterApproval: null };
+async function runHook(name, id, log = console) {
+  const hook = automationHooks[name];
+  if (!hook) return;
+  try {
+    await hook(id);
+  } catch (err) {
+    log.error?.(`The agent's ${name} automation failed for invoice ${id}: ${err?.message || err}`);
+  }
+}
+
 // `reading`: a scan or photo the vision reader has already read (see uploads.js), or a
 // mailbox import read before its invoice was created (with `fellBack`: how it was read).
 // `reader`: { extract, fallback } for this run instead of the configured reader. Only
 // the demo loader passes one (services/demo.js: the AI reader, patient with rate limits).
-export async function processInvoice(invoice, { reading = null, fellBack = null, reader = null } = {}) {
+// `automate`: false to skip the agent's automations after the run (Load demo month's history).
+export async function processInvoice(invoice, { reading = null, fellBack = null, reader = null, automate = true } = {}) {
   const agent = reader ? createInvoiceAgent({ ...agentParts, ...reader }) : defaultAgent;
   // The policy this run checks against, fixed for the whole run and kept on it
   // ("Checked at 99% match threshold (policy v3)"). A later save does not change it.
@@ -91,6 +106,7 @@ export async function processInvoice(invoice, { reading = null, fellBack = null,
   run.status = result.outcome || 'failed';
   run.finishedAt = stamp();
   await run.save();
+  if (automate && result.outcome) await runHook('afterAgent', invoice._id);
   return result;
 }
 
@@ -155,6 +171,8 @@ export async function getInvoiceDetail(id, actor = null) {
     bankTransaction: transactionFor(bankTransaction, actor),
     notices: notices.map((n) => noticeFor(n, actor)),
     documents,
+    // Whether this person may record a delivery slip in the app (Settings: slipRecorderRoles).
+    mayRecordSlip: maySlipRecord(actor),
   };
 }
 
@@ -165,16 +183,25 @@ async function addHumanStep(id, summary) {
   await run.save();
 }
 
+/** One action, without the invoice detail: the agent's automations use it. Throws ActionError. */
+export async function runAction(id, action, input, actor) {
+  const { summary } = await actions.perform(id, action, input || {}, actor);
+  // Actions that re-run the agent start a new run; the person's step goes on the latest one.
+  await addHumanStep(id, summary);
+  return summary;
+}
+
 // `actor`: the signed-in user { id, name, roles }. Every API call passes one.
-export async function performInvoiceAction(id, action, input, actor = null) {
+// `automate`: false to skip the agent's automations after it (Load demo month's history).
+export async function performInvoiceAction(id, action, input, actor = null, { automate = true } = {}) {
   try {
-    const { summary } = await actions.perform(id, action, input || {}, actor);
-    // Actions that re-run the agent start a new run; the person's step goes on the latest one.
-    await addHumanStep(id, summary);
+    await runAction(id, action, input, actor);
   } catch (err) {
     if (err instanceof ActionError) throw new HttpError(err.status, err.message, err.extra);
     throw err;
   }
+  // After a person's approval, the agent may schedule the payment (autoSchedulePayments).
+  if (automate && ['approve', 'approve_received'].includes(action)) await runHook('afterApproval', id);
   return getInvoiceDetail(id, actor);
 }
 

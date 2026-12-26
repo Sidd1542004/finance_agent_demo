@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { when } from '../format.js';
 import { useBusy } from '../shared.jsx';
-import { toDisplay, fromDisplay, displayRange, formatValue, valueProblem, changedValues, isSwitch } from '../policyForm.js';
+import { toDisplay, fromDisplay, displayRange, formatValue, valueProblem, changedValues, isSwitch, isAmount, isRoles, toggleRole } from '../policyForm.js';
 
-// Administrators: the agent's policy, as three sliders and a switch. The server sends the
+// Administrators: the agent's policy, as three sliders and its switches (the delivery slip
+// rule and the agent's five automations, under their own heading). The server sends the
 // limits, checks every value again, saves only from the version shown here
 // (someone else's save first is refused), and logs every change with the
 // reason. None of these values approves anything, and none switches off a
@@ -52,15 +53,29 @@ export default function SettingsView({ onError, onNotice, onHealthChange }) {
         <section className="panel policy">
           <h2>Agent policy</h2>
           <p className="hint">
-            These decide whether an invoice is only eligible for a person to approve, or goes to a person with reasons. The agent never approves or pays, whatever they are set to,
-            and they cannot switch off a mandatory check (for example an invoice read by the rules reader while the AI reader was down stays blocked). Version {view.version}
+            These decide whether an invoice is only eligible for a person to approve, or goes to a person with reasons, and what the agent does on its own. The agent never
+            approves, whatever they are set to, and they cannot switch off a mandatory check (for example an invoice read by the rules reader while the AI reader was down stays
+            blocked). Version {view.version}
             {view.updatedBy ? `, last changed by ${view.updatedBy.name}${view.updatedAt ? ` ${when(view.updatedAt)}` : ''}` : ''}.
           </p>
-          {settings.map((s) => {
+          {settings.map((s, i) => {
             const id = `policy-${s.key}`;
-            const moved = draft[s.key] !== s.value;
+            const moved = JSON.stringify(draft[s.key]) !== JSON.stringify(s.value);
+            // The agent's automations, under their own heading (the first one starts it).
+            const heading =
+              s.group === 'automation' && settings[i - 1]?.group !== 'automation' ? (
+                <div className="policy-row policy-group" key={`${s.key}-group`}>
+                  <h3>What the agent does on its own</h3>
+                  <p className="hint">
+                    Each is recorded in the audit trail as done by “Agent” and shown on the invoice as “Done by the agent”. The agent never approves: an approver’s Approve stays
+                    the one step a person takes for a valid invoice. Bank-detail changes, supplier replies, bank lines it can’t match and anything a rule can’t decide stay with
+                    people.
+                  </p>
+                </div>
+              ) : null;
             if (isSwitch(s))
-              return (
+              return [
+                heading,
                 <div className="policy-row" key={s.key}>
                   <div className="policy-head">
                     <label className="field-label" htmlFor={id}>
@@ -81,8 +96,59 @@ export default function SettingsView({ onError, onNotice, onHealthChange }) {
                   <p className="hint" id={`${id}-help`}>
                     {s.help} Default: {formatValue(s, s.default)}.
                   </p>
-                </div>
+                </div>,
+              ];
+            if (isRoles(s))
+              return (
+                <fieldset className="policy-row" key={s.key} aria-describedby={`${id}-help`}>
+                  <div className="policy-head">
+                    <legend className="field-label">{s.label}</legend>
+                    <output className={`policy-value${moved ? ' policy-moved' : ''}`}>{formatValue(s, draft[s.key])}</output>
+                  </div>
+                  {(s.options || []).map((role) => (
+                    <label key={role} className="policy-role">
+                      <input
+                        type="checkbox"
+                        checked={(draft[s.key] || []).includes(role)}
+                        disabled={working}
+                        onChange={(e) => setDraft((d) => ({ ...d, [s.key]: toggleRole(s, d[s.key], role, e.target.checked) }))}
+                      />{' '}
+                      {role}
+                    </label>
+                  ))}
+                  <p className="hint" id={`${id}-help`}>
+                    {s.help} Default: {formatValue(s, s.default)}.
+                  </p>
+                </fieldset>
               );
+            if (isAmount(s))
+              return [
+                heading,
+                <div className="policy-row" key={s.key}>
+                  <div className="policy-head">
+                    <label className="field-label" htmlFor={id}>
+                      {s.label} ({s.unit || 'AUD'})
+                    </label>
+                    <output htmlFor={id} className={`policy-value${moved ? ' policy-moved' : ''}`}>
+                      {formatValue(s, draft[s.key])}
+                    </output>
+                  </div>
+                  <input
+                    id={id}
+                    type="number"
+                    min={s.min}
+                    max={s.max}
+                    step={s.step}
+                    value={draft[s.key] ?? ''}
+                    disabled={working}
+                    aria-describedby={`${id}-help`}
+                    onChange={(e) => setDraft((d) => ({ ...d, [s.key]: e.target.value === '' ? null : Number(e.target.value) }))}
+                  />
+                  <p className="hint" id={`${id}-help`}>
+                    {s.help} Allowed: {formatValue(s, s.min)} to {formatValue(s, s.max)}. Default: {formatValue(s, s.default)}.
+                  </p>
+                </div>,
+              ];
             const range = displayRange(s);
             return (
               <div className="policy-row" key={s.key}>

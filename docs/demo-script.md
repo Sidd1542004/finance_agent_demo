@@ -3,7 +3,7 @@
 Three people, three browser windows: **Rita (reviewer)**, **Priya (approver)** and **Sam (payer)**,
 plus the administrator's window (**Ada**), which loads the demo month and proposes bank details.
 The path below was run end to end by `scripts/demo-path.mjs` on a fresh demo month, with no console
-errors. The screenshots of every step are in [screenshots/](screenshots/README.md) (desktop and phone).
+errors, and `e2e/` rehearses it with the automations on or off (it reads which from Settings). The screenshots of every step are in [screenshots/](screenshots/README.md) (desktop and phone).
 
 ## Before the meeting (10 minutes, not shown)
 
@@ -12,17 +12,28 @@ errors. The screenshots of every step are in [screenshots/](screenshots/README.m
 2. **Accounts.** As an administrator, open **Full view → Admin** and make three users, each with one
    role: a reviewer, an approver and a payer. They must be three different people: the approver
    cannot schedule the payment for an invoice they approved.
-3. **Fresh demo month.** As the administrator, press **Load demo month** in the top bar. It deletes
+3. **Fresh demo month.** As the administrator, open the profile menu (your name, top right) and press
+   **Load demo month**. It deletes
    everything and loads the September/October demo invoices. Wait for it to finish.
 4. **Three windows that don't share a sign-in.** Windows of the same browser share the session, so
    use, for example, Chrome, a Chrome incognito window and Edge (or three Chrome profiles). Sign in
    as Rita, Priya and Sam, one per window. Each lands on **Simple** mode, "What needs you today".
-5. Check: Rita sees **7 invoices to decide**, Priya **7**, Sam **All clear**.
+5. **The agent's automations.** Ada: **Full view → Settings → What the agent does on its own**.
+   All five are on by default (schedule approved payments, reject duplicates, email the supplier,
+   check again when a slip or PO arrives, reject invoices with no supplier and no PO). This script
+   is the flow with all five on and the AI reader on (a Groq key is set).
+6. Check: Rita sees **5 invoices to decide**, Priya **5**, Sam **All clear**. The agent has already
+   rejected the copy of HOS-10482 (identical document) and CPS-0388 (no known supplier, no purchase
+   order), emailed Harbour Office Supplies about HOS-10517's price and put it On Hold, and
+   BG-2026-0914 and BG-2026-0977 are Under Review with no problems.
 
-If the AI reader is on (a Groq key is set), a few things look different from the screenshots: the
-supplier email is drafted by the AI (the label says so) instead of the template, BG-2026-0914 and
-BG-2026-0977 are Under Review with no problems, and the agent has already put HOS-10517 On Hold
-itself for the price above the order. The steps are the same.
+**AI reader off.** The rules reader is less sure how it read each invoice, so the agent acts only on
+what does not depend on the reading: it still rejects the identical copy of HOS-10482, but it
+rejects and emails nothing else, and leaves those invoices for a person (Rita sees 6). To show the
+full flow without a Groq key, lower **Settings → confidence floor** to 85%.
+
+**Automations off.** The steps marked *(automations off)* are the flow without them: Rita sees 7
+invoices, she sends the supplier query herself and Sam schedules every payment.
 
 ## The run-through
 
@@ -35,19 +46,29 @@ what needs them today. Here are three of them: a reviewer, an approver and a pay
 
 Point at, top to bottom:
 
-- **The navigation.** "Only what Rita's role uses: the dashboard and invoices. Sam the payer sees
-  Payments and Reconciliation instead."
-- **The briefing line and the four figures.** "Overdue, with the oldest due date; the decisions
+- **The sidebar.** "Only what Rita's role uses: Home, Invoices (the badge is how many wait for her),
+  Supplier emails and Suppliers. Sam the payer sees Payments and Bank reconciliation instead." Press
+  **/** to show the search: it offers only the screens and actions her role may use.
+- **The banner.** The date, the greeting, the summary sentence and, when there is any, **Also
+  waiting for you** (supplier emails, queries, bank lines) with their counts. **Check the mailbox**
+  and **Add an invoice** are her two buttons.
+- **The four figures.** "Overdue, with the oldest due date; the decisions
   waiting for her, ready or needing a look; the problems the checks caught before anything was paid,
   and their value; and what the agent handled this month. The hours saved are an estimate at 6
   minutes per invoice, and it says so. Every figure comes from the records, not the AI."
 - **Decisions waiting for you.** "Only the invoices Rita may act on, in the order to do them, with
   what the agent found: green is nothing found, amber needs a check, red may not be a genuine
-  invoice."
-- **On the right.** "The problems caught, by value; and for payers and approvers, the bank statement
-  and the payments due in the next 7 days."
+  invoice. The copy of HOS-10482 and CPS-0388 aren't here: the agent rejected them itself."
+- **Invoices → All invoices**, status *Rejected*, open **HOS-10482**: "Done by the agent: rejected
+  as a duplicate of invoice HOS-10482 (identical document)", with **Open the original**. "An
+  approver can reopen it if it is not a copy." CPS-0388 says why too: no known supplier, no purchase
+  order.
+- **On the right** (payers and approvers): "The payments due in the next 7 days." The problems caught
+  by value are one click away: **See them by value** on the figure. Bank statement lines waiting for
+  a match show as one line above the list, only when there are any.
 - **One screen for everyone.** Rita, Priya and Sam have no Simple / Full switch: everything they do
-  is in Simple mode. Only the administrator (Ada) has the switch, for settings and users.
+  is in Simple mode. Only the administrator (Ada) has it, in her profile menu with Load demo month
+  and Reset, for settings and users.
 - **Ask the agent** (in the top bar, on every screen). "Ask anything about the records; it answers
   from them and never changes anything."
 
@@ -57,10 +78,19 @@ Point at, top to bottom:
 2. Pick the sample **"Bills for more than was delivered"** (Southern Cross Pallets, SCP-7731).
 3. **Step 2, the agent checks it.** "These are the agent's own recorded steps: read it, checked it
    against the purchase order, the delivery slip and the tax, and it made sure nothing was paid."
-4. Click **See the result**. "One sentence: it found problems and it needs a person."
-5. Click **Review now**.
+4. Click **See the result**. "It is the same file as the SCP-7731 already in this month's records,
+   so the agent rejected it as a duplicate itself, with a link to the original. Nobody had to
+   notice." *(Automations off: "it found problems and it needs a person"; click **Review now** and
+   continue with the next section.)*
 
-### 4:30 to 7:00: review SCP-7731 and ask the supplier (Rita)
+### 4:30 to 7:00: the quantities, and how the supplier is asked (Rita)
+
+With the automations on, open the month's own SCP-7731 from **Invoices** (search *SCP-7731*, the
+one that is not Rejected): ordered 12, delivered 10, billed 12, and its **Delivery slip** opens.
+Then open **HOS-10517** (Waiting for a decision): "Done by the agent: Emailed
+accounts@harbouroffice.example about the price above the order." "The agent sends the query to the
+address on file, never to one taken from the invoice, once per problem, with one reminder after 5
+business days; then it comes back to a person." The steps below are the review *(automations off)*.
 
 1. **Step 1, what the agent found.** "First the situation in one sentence, then only the
    problems, in plain words. The checks that passed are folded away."
@@ -76,7 +106,7 @@ Point at, top to bottom:
    the simulated outbox, not to a real supplier."
 5. Click **Back to my tasks**.
 
-### 7:00 to 8:30: the agent's hold, then Rita puts BG-2026-0951 on hold
+### 7:00 to 8:30: the agent's hold, Rita's hold, and a delivery slip arrives
 
 1. **Invoices**, search **HOS-10517**, **Open**. "The price is above the purchase order. With the
    AI reader on, the agent put it On Hold itself: its history says the agent did it, and the
@@ -90,16 +120,32 @@ Point at, top to bottom:
 5. Open BG-2026-0951 from **Invoices** and click **History**: "The note and her name are in the
    invoice's history."
 
+6. Open **HOS-10560** from **Invoices** ("no delivery slip yet"). Rita has no **Record the
+   delivery slip**: by default only administrators record slips (**Settings → Who may record a
+   delivery slip in the app**). In Ada's window: **Invoices → HOS-10560 → Delivery slip arrived?
+   → Record the delivery slip**, attach the slip (a PDF, JPG or PNG; it can't be recorded
+   without one) **→ Record it**. "Ready to approve now: HOS-10560. The agent checked it again as
+   soon as the slip was in; it never approves anything itself." Priya's review of it shows
+   "Delivery slip recorded by Ada Admin, <date>", and **Delivery slip** opens the file Ada
+   attached.
+
 **Say, if asked why the approver doesn't do this:** holding is a reviewer action in this
 system's roles. The approver decides; the reviewer parks invoices that need more information.
 
 ### 8:30 to 10:15: approve BG-2026-0914 (Priya's window)
 
-1. Refresh Priya's dashboard. "She sees the query Rita sent under **Also waiting for you**."
-2. Click **Review** on the BG-2026-0914 row (or **Review all in order**, then **Skip** three times). "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
+1. Refresh Priya's dashboard. Her main task is **Ready to approve**; anything that needs a look
+   first is listed under it. "Approving is the one step that stays with a person." **Also waiting
+   for you**, in the banner, shows the supplier queries (the agent's; *automations off:* the one Rita sent).
+2. Click **Review** on the BG-2026-0914 row. "AUD 18,029. Ordered 10, delivered 10, billed 10 on both lines."
 3. Click **Decide**. "Priya only gets Approve and Reject: the decisions an approver makes."
 4. **Approve → Add a note** (a suggestion is filled in; keep or change it) **→ Confirm: Approve**.
-5. "Done: approved, and a payer can now schedule the payment."
+5. "Done: approved." BG-2026-0914 is AUD 18,029, above the agent's automatic payment limit
+   (**Settings → Largest payment the agent schedules on its own**, AUD 5,000 by default), so the
+   agent leaves it for Sam: it is in his **Payments to schedule**, with "Not scheduled by the
+   agent: Above the automatic payment limit". "Large payments always get a payer's eye." (With a
+   higher limit, the agent would try and stop at Bluegum's unverified bank details instead, and
+   list it under **Payments the agent couldn't schedule** for Ada.)
 
 ### 10:15 to 11:15: bank details, then the payment run (Ada's, Priya's and Sam's windows)
 
@@ -118,7 +164,17 @@ demo month) proposes, Priya approves and Sam pays. Three different people touch 
    proposer can't approve it."
 4. Sam: open the payment run again. The warning is now "changed recently". **Choose what to
    schedule** (EFT, the next possible date) **→ Schedule 1 payment**. Done shows when the
-   simulated bank runs it. **See scheduled payments** shows Reschedule and Cancel.
+   simulated bank runs it. **See scheduled payments** shows Reschedule and Cancel. "The payer
+   handles what the agent couldn't schedule, cancellations and the history."
+5. Ada approves **BG-2026-0977** (Review → Decide → Approve). Now the bank details are verified and
+   the account has the money, so the agent schedules it by EFT for the next payment slot at once:
+   its page says "Done by the agent: Payment of … scheduled by EFT", and the audit trail records
+   **Agent** as the scheduler, not Ada. Sam can still cancel or reschedule it until the bank run
+   sends it. *(Automations off: it is in Sam's payment run, but not Ada's: she approved it.)*
+6. Ada's dashboard: **Handled by the agent today** counts what it did in this session: payments
+   scheduled, duplicates rejected, suppliers emailed, invoices ready after a re-check, invoices
+   rejected with no supplier or PO. (What it did while loading the demo month is dated in the demo
+   month, so it isn't "today".)
 
 If time is short, skip steps 2–3 and schedule it by Cheque: the wizard starts on Cheque for a
 supplier without verified details, and shows "Bank details not verified for Bluegum IT Services:
@@ -126,22 +182,25 @@ paying by cheque" on the warnings, schedule and Done steps.
 
 ### 11:15 to 12:00: close
 
-- Optional: Sam **Reconciliation** (one statement line at a time), Priya **Reports → Generate
-  report** (the month-end report, written from this month's records), Rita
+- Optional: Sam **Bank reconciliation** (one statement line at a time), Priya **Month-end report →
+  Generate report** (the month-end report, written from this month's records), Rita
   **Invoices → Supplier emails** (a bank-detail request is never answered).
 - Optional: Rita **Invoices → All invoices**, search *bluegum*, **Open**: the invoice page with its
   history, **More actions** and the preset questions for **Ask the agent**. Priya on an approved
   invoice sees Reverse the approval and Reopen; Sam on a scheduled one sees Mark the payment failed.
 - Ada's window: **Full view** shows the administrators' screens (Settings, Users, the mailbox).
 - **Say:** "Every decision went through the same checks as before: who is allowed, the note, the
-  history. Only what's on the screen changed."
+  history. The agent's own actions are in the audit trail as done by Agent, and on each invoice."
+- **What stays with people:** approving, bank-detail changes (two people), supplier emails asking to
+  change bank details, statement lines the agent can't match, supplier replies, and anything a rule
+  can't decide.
 
 ## If something goes wrong
 
 - **"This invoice changed; here's the latest."** Someone else acted on the same invoice. The latest
   is already on screen: continue from step 1.
 - **A card doesn't update.** Click **Back to my tasks** or refresh the page.
-- **Start again.** As the administrator, press **Load demo month** (deletes everything), then
+- **Start again.** As the administrator, open the profile menu and press **Load demo month** (deletes everything), then
   refresh the three windows. With the AI reader on, it takes a little longer than before: when
   Groq's per-minute limit is reached it now waits and tries again, instead of leaving invoices
   flagged "AI reader unavailable".

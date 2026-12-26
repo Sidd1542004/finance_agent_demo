@@ -38,6 +38,9 @@ import { registerPaymentRoutes, registerAdminPaymentRoutes } from './payments.js
 import { createCronRouter } from './cron.js';
 import { getMyTasks } from '../services/myTasks.js';
 import { invoiceState } from '../services/invoiceState.js';
+// Loading it switches on the agent's automations (services/automation.js sets the hooks in invoices.js).
+import { handledToday, unscheduledPayments, automationSettings } from '../services/automation.js';
+import { recordGoodsReceipt, recordPurchaseOrder } from '../services/receipts.js';
 
 const MAX_TEXT = 200_000;
 // Vercel refuses request bodies over 4.5 MB before they reach the app, so uploads stop at 4 MB.
@@ -254,6 +257,36 @@ api.post(
   workIfRerun,
   wrap(async (req, res) => {
     res.json(await performInvoiceAction(requireId(req), req.params.action, withoutTypedName(req.body), actorOf(req)));
+  }),
+);
+
+// A delivery slip or purchase order that arrived after the invoice (services/receipts.js).
+// Recording one makes the agent check the invoices waiting for it again (autoRecheck).
+api.post(
+  '/goods-receipts',
+  work,
+  // Multipart: the slip as `file`, with poNumber, receivedOn and lines (JSON). Who may record one is a
+  // setting (slipRecorderRoles), checked by the service before the file is looked at.
+  upload.single('file'),
+  wrap(async (req, res) => {
+    res.status(201).json(await recordGoodsReceipt(req.body || {}, actorOf(req), { file: req.file || null }));
+  }),
+);
+api.post(
+  '/purchase-orders',
+  requireRole('admin'),
+  work,
+  wrap(async (req, res) => {
+    res.status(201).json(await recordPurchaseOrder(req.body || {}, actorOf(req)));
+  }),
+);
+
+// What the agent did on its own today, the payments it could not schedule, and its switches. Administrators.
+api.get(
+  '/automation',
+  requireRole('admin'),
+  wrap(async (req, res) => {
+    res.json({ settings: automationSettings(), today: await handledToday(), unscheduled: await unscheduledPayments() });
   }),
 );
 

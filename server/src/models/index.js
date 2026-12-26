@@ -31,7 +31,31 @@ export const User = model(
       lockedUntil: { type: Date, default: null },
       lastLoginAt: { type: Date, default: null },
       passwordChangedAt: { type: Date, default: null },
+      // Set by an administrator (approving an access request, or resetting the password): the
+      // person must choose their own at first sign-in, and it stops working after 72 hours unused.
+      temporaryPassword: { type: Boolean, default: false },
+      temporaryPasswordExpiresAt: { type: Date, default: null },
       createdBy: { type: String, default: null },
+    },
+    { timestamps: true },
+  ),
+);
+
+// "Request access" on the sign-in page: a person asks for an account. No account and no role
+// until an administrator approves it (services/accessRequests.js); every step is audited.
+export const AccessRequest = model(
+  'AccessRequest',
+  new Schema(
+    {
+      name: { type: String, required: true, trim: true, maxlength: 100 },
+      email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254, index: true },
+      note: { type: String, default: '', maxlength: 500 },
+      status: { type: String, enum: ['pending', 'approved', 'declined'], default: 'pending', index: true },
+      decidedBy: { type: { _id: false, id: String, name: String }, default: undefined },
+      decidedAt: { type: Date, default: undefined },
+      roles: { type: [String], default: undefined }, // the roles given on approval
+      reason: { type: String, default: undefined, maxlength: 500 }, // why it was declined
+      userId: { type: String, default: undefined }, // the account made on approval
     },
     { timestamps: true },
   ),
@@ -68,6 +92,14 @@ export const PolicySettings = model(
       confidenceFloor: { type: Number, required: true },
       // Not required: a settings document from before this setting existed reads as the default (on).
       requireDeliverySlip: { type: Boolean },
+      // The agent's automations (services/automation.js). Not required, as above: missing reads as the default.
+      autoSchedulePayments: { type: Boolean },
+      autoRejectDuplicates: { type: Boolean },
+      autoSupplierQueries: { type: Boolean },
+      autoRecheck: { type: Boolean },
+      autoRejectUnmatched: { type: Boolean },
+      autoScheduleMaxAmount: { type: Number },
+      slipRecorderRoles: { type: [String], default: undefined },
       version: { type: Number, required: true, default: 1 },
       updatedBy: { id: { type: String, default: null }, name: { type: String, default: null } },
       updatedAt: { type: Date, default: null },
@@ -138,7 +170,30 @@ export const GoodsReceipt = model(
     poNumber: { type: String, required: true, index: true },
     receivedOn: String,
     lines: [{ _id: false, sku: String, qty: Number }],
+    // Recorded in the app by a person (services/receipts.js), with the slip attached; absent for
+    // receipts imported from the accounting system or the sample data.
+    source: { type: String, enum: ['app'], default: undefined },
+    recordedBy: { type: { _id: false, id: String, name: String }, default: undefined },
+    recordedAt: { type: Date, default: undefined },
+    file: { type: { _id: false, filename: String, contentType: String, size: Number, sha256: String }, default: undefined },
   }),
+);
+
+// The delivery slip file attached when a slip is recorded in the app (PDF, PNG or JPEG, at most 4 MB),
+// kept apart so listing receipts never loads the bytes.
+export const GoodsReceiptFile = model(
+  'GoodsReceiptFile',
+  new Schema(
+    {
+      receiptId: { type: Schema.Types.ObjectId, ref: 'GoodsReceipt', required: true, unique: true },
+      filename: String,
+      contentType: { type: String, enum: ['application/pdf', 'image/png', 'image/jpeg'] },
+      size: Number,
+      sha256: String,
+      data: { type: Buffer, required: true },
+    },
+    { timestamps: true },
+  ),
 );
 
 // ----- What the agent works on -----
@@ -209,6 +264,9 @@ const invoiceSchema = new Schema(
     paymentConfirmation: { type: Mixed, default: null },
     corrections: { type: [Mixed], default: [] }, // fields a reviewer corrected: { field, from, to, by, note, at }. Append only.
     events: { type: [Mixed], default: [] }, // status history: { at, actor, action, from, to, reason }. Append only.
+    // What the agent did on its own (services/automation.js): { done: [{ kind, text, at, link }], queried: [problem],
+    // scheduleProblem: { code, reason, at } while it could not schedule the payment, duplicateOf: { id, invoiceNumber } }.
+    automation: { type: Mixed, default: null },
   },
   { timestamps: STAMPED, minimize: false },
 );
@@ -562,7 +620,13 @@ export const VendorQuery = model(
 const outboxSchema = new Schema(
   {
     // supplier_dispute: a query about an invoice's variance, written when a person sends it (services/supplierDisputes.js).
-    kind: { type: String, enum: ['query_reply', 'payment_success', 'payment_processing', 'payment_failed', 'supplier_dispute'], default: 'query_reply' },
+    // access_approved: tells a person who requested access that an administrator approved it (services/accessRequests.js).
+    // unmatched_reply: the agent's one reply to the sender of an emailed invoice it rejected as unmatched (services/automation.js).
+    kind: {
+      type: String,
+      enum: ['query_reply', 'payment_success', 'payment_processing', 'payment_failed', 'supplier_dispute', 'unmatched_reply', 'access_approved'],
+      default: 'query_reply',
+    },
     queryId: {
       type: Schema.Types.ObjectId,
       ref: 'VendorQuery',
@@ -624,6 +688,12 @@ const disputeSchema = new Schema(
     delivery: { type: Mixed, default: null }, // { mode, intendedTo, deliveredTo, redirected, at }
     discarded: { type: Mixed, default: null }, // { by, at, note }
     resolution: { type: Mixed, default: null }, // { outcome, note, by, at }
+    // Sent by the agent on its own (services/automation.js): the problems it asked about, its one
+    // reminder after 5 business days without a reply, and when it handed the invoice to a person.
+    byAgent: { type: Boolean, default: false },
+    problems: { type: [String], default: undefined },
+    reminder: { type: Mixed, default: null }, // { sentAt, outboxMessageId, delivery }
+    escalated: { type: Mixed, default: null }, // { at, reason }
   },
   { timestamps: true, minimize: false },
 );

@@ -96,7 +96,7 @@ for (const [who, email] of [
 ]) {
   const page = await signIn(email);
   await page.locator('.cc-figures').waitFor();
-  const nav = (await page.locator('.cc-nav-item').allTextContents()).join(' | ');
+  const nav = (await page.locator('.cc-nav-label').allTextContents()).join(' | ');
   const rows = await page.locator('.cc-table tbody tr').count();
   console.log(`dashboard ${who}: nav [${nav}], ${rows} decision rows`);
   await shot(page, `dashboard-${who}`);
@@ -115,7 +115,7 @@ for (const [who, email] of [
 // ----- reviewer -----
 const rita = await signIn('rita@demo.example');
 await shot(rita, 'reviewer-home');
-await rita.getByRole('button', { name: 'Add an invoice' }).click();
+await rita.locator('.cc-hello').getByRole('button', { name: 'Add an invoice' }).click();
 await atStep(rita, 'Step 1 of 3', 'Choose an invoice');
 await shot(rita, 'add-choose');
 await rita.locator('.simple-sample', { hasText: 'Bills for more than was delivered' }).click();
@@ -261,7 +261,7 @@ await sam.getByRole('button', { name: 'Leave for later' }).click();
 await sam.waitForTimeout(400);
 await shot(sam, 'reconcile-2-next-line');
 
-await priya2.locator('.cc-nav-item', { hasText: 'Reports' }).click();
+await priya2.locator('.cc-nav-item', { hasText: 'Month-end report' }).click();
 await priya2.getByRole('heading', { name: 'Reports' }).waitFor();
 await priya2.getByRole('heading', { name: 'Daily summary' }).waitFor();
 await shot(priya2, 'reports');
@@ -370,12 +370,12 @@ await priya2.locator('.flow-list li').first().waitFor();
 await priya2.locator('.flow-list li').first().getByRole('button', { name: 'Details' }).click();
 await priya2.locator('#ph-detail').filter({ hasNotText: 'Details' }).waitFor();
 await shot(priya2, 'payment-history-approver');
-await priya2.locator('.cc-nav-item', { hasText: 'Reports' }).click();
+await priya2.locator('.cc-nav-item', { hasText: 'Month-end report' }).click();
 await priya2.getByRole('heading', { name: 'Past reports' }).waitFor();
 await shot(priya2, 'reports-month-and-past');
 
 // Payer: bank statements (upload or paste, process again) and suppliers.
-await sam.locator('.cc-nav-item', { hasText: 'Reconciliation' }).click();
+await sam.locator('.cc-nav-item', { hasText: 'Bank reconciliation' }).click();
 await sam.getByRole('heading', { name: 'Bank statements' }).waitFor();
 await sam.getByRole('heading', { name: 'Bank statements' }).scrollIntoViewIfNeeded();
 await shot(sam, 'statements-payer');
@@ -396,7 +396,7 @@ await control('clear');
 // OUT is <repo>/docs/screenshots, so the repository's sample PDF is two folders up.
 await control('add', { file: path.resolve(OUT, '..', '..', 'samples', 'clean.pdf'), filename: 'HOS-10482-november.pdf' });
 const ada = await signIn('ada@demo.example');
-await ada.getByRole('button', { name: 'Add an invoice' }).click();
+await ada.locator('.cc-hello').getByRole('button', { name: 'Add an invoice' }).click();
 await atStep(ada, 'Step 1 of 3', 'Choose an invoice');
 await ada.getByRole('button', { name: 'Check the mailbox now' }).waitFor();
 await shot(ada, 'mailbox-choose');

@@ -10,6 +10,7 @@ import { createSession, setSessionCookie, clearSessionCookie, revokeToken } from
 import { requireUser } from '../auth/middleware.js';
 import { authenticate, changeOwnPassword, createFirstAdmin, userCount } from '../services/users.js';
 import { HttpError, recordAudit } from '../services/runs.js';
+import { requestAccess } from '../services/accessRequests.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
@@ -27,6 +28,19 @@ export function createAuthRouter({ auth = config.auth } = {}) {
         })
       : (req, res, next) => next();
 
+  // "Request access": a few per address per hour (ACCESS_REQUEST_RATE_LIMIT_MAX, 0 turns it off).
+  const requestMax = Number.isFinite(auth.accessRequestRateLimit?.max) ? auth.accessRequestRateLimit.max : 5;
+  const requestLimiter =
+    requestMax > 0
+      ? rateLimit({
+          windowMs: 60 * 60000,
+          limit: requestMax,
+          standardHeaders: 'draft-7',
+          legacyHeaders: false,
+          message: { error: 'Too many access requests from this address. Try again in an hour.' },
+        })
+      : (req, res, next) => next();
+
   const startSession = async (req, res, user) => {
     const { token, expiresAt } = await createSession(user.id, { ttlHours: auth.sessionTtlHours });
     setSessionCookie(req, res, token, auth);
@@ -39,9 +53,11 @@ export function createAuthRouter({ auth = config.auth } = {}) {
       const setupRequired = !req.user && (await userCount()) === 0;
       res.set('Cache-Control', 'no-store');
       res.json({
-        user: req.user ? { id: req.user.id, email: req.user.email, name: req.user.name, roles: req.user.roles } : null,
+        user: req.user ? { id: req.user.id, email: req.user.email, name: req.user.name, roles: req.user.roles, mustChangePassword: Boolean(req.user.mustChangePassword) } : null,
         setupRequired,
         setupEnabled: Boolean(auth.setupToken),
+        // The sign-in page's "Sample data only" line. Nothing else about the server.
+        demoMode: Boolean(config.demoMode),
       });
     }),
   );
@@ -75,8 +91,17 @@ export function createAuthRouter({ auth = config.auth } = {}) {
     '/password',
     requireUser,
     wrap(async (req, res) => {
-      await changeOwnPassword(req.user, req.body?.currentPassword, req.body?.newPassword);
-      res.json({ ok: true });
+      const user = await changeOwnPassword(req.user, req.body?.currentPassword, req.body?.newPassword);
+      res.json({ ok: true, user });
+    }),
+  );
+
+  // Signed out: ask an administrator for an account (no account, no role until approved).
+  router.post(
+    '/access-requests',
+    requestLimiter,
+    wrap(async (req, res) => {
+      res.status(202).json(await requestAccess(req.body || {}));
     }),
   );
 

@@ -5,7 +5,9 @@
 //                    InvoiceDocument; for a text-only invoice (pasted text, a
 //                    sample) or one kept before files were stored, its text
 //   purchase_order   a PDF made on request from the linked purchase order
-//   delivery_slip    a PDF made on request from the goods receipts against it
+//   delivery_slip    a PDF made on request from the goods receipts against it; or, when
+//                    a slip was recorded in the app (services/receipts.js), the file
+//                    attached to the latest one, with who recorded it and when
 //
 // The content type is decided from the bytes, never from what the uploader or
 // the email said: only application/pdf, image/png, image/jpeg and text/plain
@@ -16,7 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
-import { Invoice, InvoiceDocument, PurchaseOrder, GoodsReceipt } from '../models/index.js';
+import { Invoice, InvoiceDocument, PurchaseOrder, GoodsReceipt, GoodsReceiptFile } from '../models/index.js';
 import { config } from '../config.js';
 import { HttpError } from './runs.js';
 import { requireActor } from './actor.js';
@@ -120,11 +122,28 @@ export function describeDocuments(invoice, { doc, po, receipts }) {
 
   const noPo = invoice.matchedPo ? `Purchase order ${invoice.matchedPo} is no longer on file.` : 'No purchase order linked.';
   const purchaseOrder = po ? { available: true, source: 'generated', contentType: 'application/pdf', reason: null, poNumber: po.poNumber } : { available: false, reason: noPo };
+  // The latest slip a person recorded in the app, with its file: shown as it was attached.
+  const recorded = [...receipts].reverse().find((r) => r.source === 'app' && r.file?.contentType);
   const slip = !po
     ? { available: false, reason: noPo }
-    : receipts.length
-      ? { available: true, source: 'generated', contentType: 'application/pdf', reason: null, poNumber: po.poNumber, deliveries: receipts.length }
-      : { available: false, reason: `No delivery recorded against ${po.poNumber}.` };
+    : recorded
+      ? {
+          available: true,
+          source: 'recorded',
+          contentType: recorded.file.contentType,
+          filename: recorded.file.filename || null,
+          size: recorded.file.size || null,
+          reason: null,
+          poNumber: po.poNumber,
+          deliveries: receipts.length,
+          receiptId: String(recorded._id),
+          receivedOn: recorded.receivedOn || null,
+          recordedBy: recorded.recordedBy?.name || null,
+          recordedAt: recorded.recordedAt ? new Date(recorded.recordedAt).toISOString() : null,
+        }
+      : receipts.length
+        ? { available: true, source: 'generated', contentType: 'application/pdf', reason: null, poNumber: po.poNumber, deliveries: receipts.length }
+        : { available: false, reason: `No delivery recorded against ${po.poNumber}.` };
   return [
     { kind: 'invoice', label: LABELS.invoice, ...inv },
     { kind: 'purchase_order', label: LABELS.purchase_order, ...purchaseOrder },
@@ -177,6 +196,14 @@ export async function openInvoiceDocument(invoiceId, kind, actor) {
 
   const opts = { companyName: config.companyName, gstRatePct: config.policy.gstRatePct, currency };
   if (kind === 'purchase_order') return { buffer: await purchaseOrderPdf(ctx.po, opts), contentType: 'application/pdf', filename: `${ctx.po.poNumber}.pdf` };
+  if (item.source === 'recorded') {
+    const f = await GoodsReceiptFile.findOne({ receiptId: item.receiptId }).lean();
+    const buffer = toBuffer(f?.data);
+    if (!f || sniffContentType(buffer) !== item.contentType) {
+      throw new HttpError(415, 'The delivery slip file is missing or is not the type it was kept as, so it is not shown.', { code: 'invalid_file' });
+    }
+    return { buffer, contentType: item.contentType, filename: item.filename || `${ctx.po.poNumber}-delivery-slip.${EXT[item.contentType]}` };
+  }
   return { buffer: await deliverySlipPdf(ctx.po, ctx.receipts, opts), contentType: 'application/pdf', filename: `${ctx.po.poNumber}-delivery-slip.pdf` };
 }
 

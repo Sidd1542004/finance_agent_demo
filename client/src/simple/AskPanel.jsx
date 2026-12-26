@@ -10,8 +10,15 @@ export function AskPanel({ presets = [], onError, openInvoice, compact = true })
 }
 
 /** The button on every Simple screen, and the panel it opens beside the page. */
-export function AskButton({ onError, openInvoice }) {
-  const [open, setOpen] = useState(false);
+// `open` / `onOpenChange`: optional, so the top bar's search can open it too.
+export function AskButton({ onError, openInvoice, open: openProp, onOpenChange }) {
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next) => {
+    const value = typeof next === 'function' ? next(open) : next;
+    if (onOpenChange) onOpenChange(value);
+    else setOpenState(value);
+  };
   return (
     <>
       <button type="button" className="cc-btn ask-fab" aria-expanded={open} onClick={() => setOpen((v) => !v)}>

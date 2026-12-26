@@ -277,9 +277,9 @@ test('the reset scope is the documented demo data; users, sessions, settings (in
     'SupplierHint',
     'VendorQuery',
   ]);
-  assert.deepEqual(names(REFERENCE_MODELS), ['BeneficiaryChange', 'GoodsReceipt', 'PurchaseOrder', 'Vendor']);
+  assert.deepEqual(names(REFERENCE_MODELS), ['BeneficiaryChange', 'GoodsReceipt', 'GoodsReceiptFile', 'PurchaseOrder', 'Vendor']);
   const touched = new Set([...names(DEMO_DATA_MODELS), ...names(REFERENCE_MODELS)]);
-  const KEPT = ['User', 'Session', 'AuditEvent', 'Setting', 'PolicySettings', 'SimBankScenario', 'IngestionSource'];
+  const KEPT = ['User', 'AccessRequest', 'Session', 'AuditEvent', 'Setting', 'PolicySettings', 'SimBankScenario', 'IngestionSource'];
   for (const kept of KEPT) assert.ok(!touched.has(kept), `${kept} is kept`);
   // Every collection the app defines is either in the scope or explicitly kept.
   for (const name of mongoose.modelNames()) assert.ok(touched.has(name) || KEPT.includes(name), `${name} is neither reset nor listed as kept`);

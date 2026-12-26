@@ -25,6 +25,7 @@ import { effectiveRoles } from '../auth/roles.js';
 import { config } from '../config.js';
 import { getPayables } from './invoices.js';
 import { requireActor } from './actor.js';
+import { handledToday, unscheduledPayments } from './automation.js';
 
 export const MINUTES_SAVED_PER_INVOICE = 6;
 const OPEN_LINE = ['suggested', 'exception', 'unmatched'];
@@ -183,6 +184,8 @@ const aud = (rows) => roundCents(rows.reduce((s, r) => s + (r.currency === 'AUD'
  *   decisions   this person's invoices to decide, in the queue's order, with what the agent found
  *   bank        unmatched bank statement lines (payers, approvers, administrators)
  *   payments7   approved invoices due in the next 7 days, overdue ones included (payers, approvers, administrators)
+ *   agentToday  what the agent did on its own today (administrators)
+ *   unscheduled approved invoices whose payment the agent could not schedule, with why (administrators)
  */
 async function dashboardFigures({ has, mine, payables, month }) {
   const decisions = mine.map((inv) => ({
@@ -213,7 +216,14 @@ async function dashboardFigures({ has, mine, payables, month }) {
     decisions,
     bank: null,
     payments7: null,
+    // Administrators: what the agent did on its own today, and the payments it could not schedule (services/automation.js).
+    agentToday: null,
+    unscheduled: null,
   };
+  if (has('admin')) {
+    out.agentToday = await handledToday();
+    out.unscheduled = await unscheduledPayments();
+  }
   if (has('payer', 'approver', 'admin')) {
     const statements = await BankStatement.find({ 'lines.status': { $in: OPEN_LINE } })
       .select('lines.status')
