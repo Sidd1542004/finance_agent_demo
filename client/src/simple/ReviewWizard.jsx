@@ -6,6 +6,7 @@ import { InvoiceFindings } from './InvoiceFindings.jsx';
 import { decideOptions, suggestedNote, noteReady, isConflict, remainingAfter, nextInQueue } from './review.js';
 import { Disputes, EditFields, editableFrom } from '../views/Invoices.jsx';
 import { moreActions } from './flows.js';
+import { useRereadRefresh } from './agentDone.js';
 
 // "Review an invoice": what the agent found, decide, add a note, done. Every
 // decision goes through the existing actions endpoint (POST
@@ -56,6 +57,9 @@ export default function ReviewWizard({ route, go, user, onError, onExit, onOpenF
     setChanged(null);
     load();
   }, [load]);
+
+  // Not while a decision is being written or confirmed: only on the first step.
+  useRereadRefresh(route.step === 1 ? detail?.invoice : null, load);
 
   const step = route.step;
   const options = detail ? decideOptions(detail, user) : [];

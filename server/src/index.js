@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { app, ensureDatabase, safeUri, redactSecrets } from './app.js';
 import { extractor } from './services/invoices.js';
+import { kickRereads } from './services/reread.js';
 
 // A failure that escapes every try/catch in the app (for example Mongoose
 // building an index in the background and finding a conflict, which it
@@ -42,6 +43,7 @@ try {
 
 app.listen(config.port, () => {
   console.log(`Finance Operations Agent API on http://localhost:${config.port}`);
+  kickRereads(); // invoices left waiting for the AI reader when the server stopped
   console.log(
     extractor.mode === 'groq' ? `Invoice reader: Groq (${extractor.model})` : 'Invoice reader: basic pattern reader. Set GROQ_API_KEY in server/.env to use the AI reader.',
   );

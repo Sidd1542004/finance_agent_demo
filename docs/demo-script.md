@@ -201,9 +201,10 @@ paying by cheque" on the warnings, schedule and Done steps.
   is already on screen: continue from step 1.
 - **A card doesn't update.** Click **Back to my tasks** or refresh the page.
 - **Start again.** As the administrator, open the profile menu and press **Load demo month** (deletes everything), then
-  refresh the three windows. With the AI reader on, it takes a little longer than before: when
-  Groq's per-minute limit is reached it now waits and tries again, instead of leaving invoices
-  flagged "AI reader unavailable".
+  refresh the three windows. With the AI reader on, it can take up to four minutes on
+  Groq's free tier: it spaces its calls to stay within the limit, so the agent's emails and
+  rejections are there when it finishes. An invoice that says "Agent waiting to re-read with the AI
+  (busy)" is read again by itself within a few minutes: leave it.
 - **An emailed invoice is stuck in "Received".** Its import was cut off (for example by a server
   restart) before the agent started. The next mailbox check finishes it on its own. To do it now,
   wait a minute after it arrived, then as the reviewer:

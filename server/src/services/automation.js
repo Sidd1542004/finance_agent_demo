@@ -77,6 +77,8 @@ export const KIND_LABEL = Object.freeze({
   rechecked: 'Checked again',
   unmatched_rejected: 'Rejected: no supplier or purchase order',
   sender_replied: 'Sender asked for the PO number',
+  reread: 'Read again with the AI',
+  reread_gave_up: 'AI reader stayed unavailable',
 });
 
 const PROBLEM_TEXT = {
@@ -113,7 +115,7 @@ export function senderAddress(from) {
 const NO_REPLY = /(^|[^a-z])(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?)([^a-z]|$)/i;
 
 /** Record one thing the agent did: on the invoice ("Done by the agent: ...") and in the audit trail. */
-async function done(invoice, kind, text, { link = null, set = {}, from = null, to = null } = {}) {
+export async function done(invoice, kind, text, { link = null, set = {}, from = null, to = null } = {}) {
   const entry = { kind, label: KIND_LABEL[kind] || kind, text, at: stampIso(), ...(link ? { link } : {}) };
   await Invoice.updateOne({ _id: invoice._id }, { $push: { 'automation.done': entry }, ...(Object.keys(set).length ? { $set: set } : {}) });
   await recordAudit({ subjectKind: 'invoice', subjectId: invoice._id, actor: AGENT.name, actorId: AGENT_ID, action: `auto_${kind}`, from, to, detail: text });
@@ -121,7 +123,7 @@ async function done(invoice, kind, text, { link = null, set = {}, from = null, t
 }
 
 // The automation hooks start from an object without the automation field when it is null.
-const ensureAutomation = (id) => Invoice.updateOne({ _id: id, automation: null }, { $set: { automation: { done: [], queried: [] } } });
+export const ensureAutomation = (id) => Invoice.updateOne({ _id: id, automation: null }, { $set: { automation: { done: [], queried: [] } } });
 
 const failedIds = (inv) => failedChecks(inv).map((c) => c.id);
 const money = (inv, n) => fmtMoney(n, inv.extracted?.currency || 'AUD');
@@ -255,7 +257,10 @@ async function emailSupplier(inv) {
   const asked = inv.automation?.queried || [];
   const fresh = problems.filter((p) => !asked.includes(p));
   if (!fresh.length) return; // never a second email about the same problem
-  if (await SupplierDispute.exists({ invoiceId: inv._id, open: true })) return; // a query is already open: a person has it
+  // A query is already open: a person has it. Unless it is the agent's own draft, which it did not
+  // get to send (the request was cut off): then it sends that one.
+  const open = await SupplierDispute.findOne({ invoiceId: inv._id, open: true }).lean();
+  if (open && !(open.byAgent && open.status === 'draft' && !open.draft?.editedBy)) return;
   let dispute;
   try {
     ({ dispute } = await supplierDisputes.draftDispute(inv._id, AGENT, { problems: fresh, ...(slip.length ? { template: await slipTemplate(inv, slip) } : {}) }));

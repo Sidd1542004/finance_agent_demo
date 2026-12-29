@@ -18,6 +18,9 @@ export function withDeadline(at, fn) {
   return store.run({ at: deadline }, fn);
 }
 
+/** Run `fn` outside any request's deadline: work that goes on after the request has answered. */
+export const withoutDeadline = (fn) => store.exit(fn);
+
 /** The deadline in force, or null. */
 export const currentDeadline = () => store.getStore()?.at ?? null;
 

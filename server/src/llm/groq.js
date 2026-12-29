@@ -9,6 +9,7 @@
 // request: with too little time left, a call fails at once (code "timeout").
 
 import { timeLeftMs } from './deadline.js';
+import { awaitRoom, noteLimits } from './pace.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
@@ -74,6 +75,9 @@ export async function groqChat({
 }) {
   if (!apiKey) throw new GroqError('not_configured', 'GROQ_API_KEY is not set.');
 
+  // Work that can wait (Load demo month, the re-read queue) waits here for room in Groq's limits.
+  await awaitRoom(model, body);
+
   // The request's deadline caps the budget: no call (or retry) waits past it.
   const usable = Math.min(budgetMs, timeLeftMs(now()) - REQUEST_MARGIN_MS);
   if (usable < MIN_ATTEMPT_MS) throw new GroqError('timeout', 'There was not enough time left in this request for the AI reader.');
@@ -97,6 +101,7 @@ export async function groqChat({
       failureCode = err?.name === 'TimeoutError' ? 'timeout' : 'network';
     }
 
+    if (res) noteLimits(model, res.headers, res.status === 429 ? { blockedMs: retryAfterMs(res.headers?.get?.('retry-after')) } : {});
     if (res && !res.ok) {
       let message = '';
       try {

@@ -27,6 +27,15 @@ export const config = {
   // A Groq model that accepts images, for scanned and photographed invoices.
   groqVisionModel: process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b',
 
+  // An invoice the AI reader was too busy to read is read again by it (services/reread.js):
+  // the wait before each attempt, in seconds. As many attempts as numbers.
+  aiRetryDelaysSeconds: (() => {
+    const delays = list(process.env.AI_RETRY_DELAYS_SECONDS)
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    return delays.length ? delays : [15, 30, 60, 120, 120];
+  })(),
+
   // Optional override for Node's DNS resolver (see server/.env.example). Empty by default.
   dnsServers: (process.env.DNS_SERVERS || '')
     .split(',')

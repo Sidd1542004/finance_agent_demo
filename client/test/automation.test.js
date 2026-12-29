@@ -8,7 +8,18 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import { Dashboard, decisionGroups, agentTodayRows } from '../src/simple/dashboard.js';
-import { AgentDone, agentDoneItems, scheduleProblemText, slipLines, canRecordSlip, slipBody, slipResultText, slipFileProblem } from '../src/simple/agentDone.js';
+import {
+  AgentDone,
+  agentDoneItems,
+  scheduleProblemText,
+  slipLines,
+  canRecordSlip,
+  slipBody,
+  slipResultText,
+  slipFileProblem,
+  rereadText,
+  rereadWatching,
+} from '../src/simple/agentDone.js';
 import { documentButtons, recordedSlipText } from '../src/documentView.js';
 import { paymentWarnings } from '../src/simple/flows.js';
 import { formatValue, valueProblem, changedValues, toggleRole, isAmount, isRoles } from '../src/policyForm.js';
@@ -249,4 +260,27 @@ test('Settings: the payment limit is an AUD amount; the slip recorders are a cho
   // A role list is compared by its contents, not as the same array.
   assert.deepEqual(changedValues([{ ...roles, value: ['admin'] }], { slipRecorderRoles: ['admin'] }), {});
   assert.deepEqual(changedValues([{ ...roles, value: ['admin'] }], { slipRecorderRoles: ['reviewer', 'admin'] }), { slipRecorderRoles: ['reviewer', 'admin'] });
+});
+
+test('an open invoice keeps refreshing while it waits, and for a minute after, when the agent emails or rejects', () => {
+  const now = Date.parse('2026-12-29T01:00:00Z');
+  const watching = (status, secondsAgo) => rereadWatching({ reread: { status, endedAt: new Date(now - secondsAgo * 1000).toISOString() } }, now);
+  for (const status of ['waiting', 'running']) assert.equal(rereadWatching({ reread: { status } }, now), true, status);
+  assert.equal(watching('done', 5), true);
+  assert.equal(watching('done', 61), false);
+  assert.equal(watching('gave_up', 5), false);
+  assert.equal(rereadWatching({ reread: null }, now), false);
+});
+
+test('waiting for a busy AI reader: said on the invoice, then what the agent did once it could', () => {
+  const waiting = { status: 'needs_review', automation: null, reread: { status: 'waiting', attempts: 1, maxAttempts: 5, nextAt: '2026-12-29T01:00:00Z' } };
+  assert.match(render(AgentDone, { invoice: waiting }), /Agent waiting to re-read with the AI \(busy\)\. Attempt 2 of 5 at about/);
+  assert.match(rereadText({ reread: { status: 'running', attempts: 2, maxAttempts: 5 } }), /Trying now \(attempt 2 of 5\)/);
+  for (const status of ['done', 'gave_up', 'cancelled']) assert.equal(rereadText({ reread: { status } }), null, status);
+  assert.equal(rereadText({ reread: null }), null);
+  const html = render(AgentDone, {
+    invoice: { status: 'on_hold', reread: { status: 'done' }, automation: { done: [{ kind: 'reread', text: 'Read it again with the AI once it was free.' }] } },
+  });
+  assert.doesNotMatch(html, /waiting/);
+  assert.match(html, /Done by the agent: Read it again with the AI once it was free\./);
 });

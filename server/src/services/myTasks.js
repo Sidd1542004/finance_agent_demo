@@ -158,6 +158,8 @@ export function foundChip(inv) {
       .map((c) => (c.status === 'unverified' && c.id === 'quantity_match' ? 'delivery_slip' : c.id)),
   );
   const found = CHIPS.filter(([id]) => ids.has(id));
+  // The AI was busy: the agent reads it again shortly, so nobody needs to look yet (services/reread.js).
+  if (ids.has('ai_reader_unavailable') && ['waiting', 'running'].includes(inv.reread?.status)) return { label: 'Waiting to re-read with the AI', tone: 'check', more: 0 };
   if (ids.has('supplier_tax_id') && ids.has('supplier_known')) {
     const rest = found.filter(([id]) => !['supplier_tax_id', 'supplier_known'].includes(id));
     return { label: 'Unknown supplier, invalid ABN', tone: 'suspicious', more: rest.filter(([id]) => id !== 'match_score').length };

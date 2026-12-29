@@ -448,7 +448,8 @@ The agent cannot approve (`AGENT_NEVER`), and never changes bank details.
 
 The agent acts only on readings it trusts: when the AI reader failed, the invoice was read from an
 image, it may not be an invoice, or the reading is below the confidence floor, it rejects only an
-identical document and emails nobody. Approving, bank-detail changes, supplier emails about bank
+identical document and emails nobody (if the AI reader was only busy, it reads the invoice again
+shortly and then acts). Approving, bank-detail changes, supplier emails about bank
 details, statement lines it can't match, supplier replies and anything a rule can't decide stay with
 people. Administrators see **Handled by the agent today** on the dashboard (`GET /api/automation`).
 - **Part approvals follow through.** Approving the received quantity only approves the lower
@@ -557,6 +558,22 @@ reader instead of stopping at "Could not process". Failures include Groq unavail
   AI reader first failed clears it; the checks then run again). Rejecting it is still
   possible. Nothing is approved or paid because of the fallback;
 - shows "basic rules reader, because the AI reader was unavailable" on the invoice page.
+
+**When the AI reader is only busy** (rate-limited, a server error, no answer in time), the
+invoice also waits to be read again by it (`services/reread.js`): five attempts over a few
+minutes, by default 15, 30, 60, 120 and 120 seconds apart (`AI_RETRY_DELAYS_SECONDS`), never
+sooner than Groq asks, one at a time and within Groq's limits. The invoice says **"Agent
+waiting to re-read with the AI (busy)"**, and an open invoice page refreshes by itself. Once
+the AI has read it, the checks and the agent's automations run as for any invoice, and "Done
+by the agent" says so. If the AI stays unavailable, a person has it with the reason, as above.
+An invoice a person decided, held or corrected meanwhile is left alone; a rejected key is not
+retried. The queue is on the invoices themselves, so a restart loses nothing. It runs in the
+background after the request that queued it, for as long as that request may last on Vercel
+(5 minutes), and goes on when someone opens the dashboard or the invoice, and at each
+`/api/cron/tick`.
+
+Work that can wait (this queue and Load demo month) spaces its Groq calls by the limits Groq
+reports on each answer (`llm/pace.js`), so there is no plan to configure.
 
 `GET /api/invoices/summary` (signed in, any role) reports `readerFallback`: how many
 invoices read this way are still waiting for a person, and when and why it last happened.

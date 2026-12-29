@@ -8,7 +8,7 @@ import { decideOptions, isConflict } from './review.js';
 import { statusSentence } from './plain.js';
 import { STATUS_FILTERS, filterInvoices, pageActions, askPresets } from './browse.js';
 import { AskPanel } from './AskPanel.jsx';
-import { canRecordSlip, slipLines, slipBody, slipResultText, slipFileProblem, SLIP_ACCEPT } from './agentDone.js';
+import { canRecordSlip, slipLines, slipBody, slipResultText, slipFileProblem, SLIP_ACCEPT, useRereadRefresh } from './agentDone.js';
 
 // The invoices page (reviewers, approvers, payers): the person's queue, then every
 // invoice they may see, searchable by number or supplier and filtered by status.
@@ -152,6 +152,9 @@ export function InvoicePage({ route, user, onError, onExit, onReview }) {
   useEffect(() => {
     load().catch((err) => onError(err.message));
   }, [load, onError]);
+
+  // Not while an action is being filled in.
+  useRereadRefresh(doing ? null : detail?.invoice, load);
 
   if (!detail || !state) return <p className="hint">Loading the invoice…</p>;
   const inv = detail.invoice;

@@ -28,13 +28,47 @@ export function scheduleProblemText(invoice) {
   return p && invoice.status === 'approved' ? `The agent could not schedule the payment: ${p.reason}` : null;
 }
 
+const REREAD_POLL_MS = 10000;
+/** Is the invoice waiting to be read again by the AI reader, which was busy (server: services/reread.js)? */
+export const rereadWaiting = (invoice) => ['waiting', 'running'].includes(invoice?.reread?.status);
+
+// The agent's own steps (an email to the supplier, a rejection) follow the reading by some seconds.
+const AFTER_REREAD_MS = 60000;
+/** Is there more to come on an open page: still waiting, or read again within the last minute? */
+export const rereadWatching = (invoice, now = Date.now()) =>
+  rereadWaiting(invoice) || (invoice?.reread?.status === 'done' && now - new Date(invoice.reread.endedAt).getTime() < AFTER_REREAD_MS);
+
+/** "Agent waiting to re-read with the AI (busy)", with the attempts made so far; null when it is not waiting. */
+export function rereadText(invoice) {
+  if (!rereadWaiting(invoice)) return null;
+  const { attempts = 0, maxAttempts, status, nextAt } = invoice.reread;
+  if (status === 'running') return `Agent waiting to re-read with the AI (busy). Trying now (attempt ${attempts} of ${maxAttempts}).`;
+  const at = nextAt ? new Date(nextAt).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' }) : 'soon';
+  return `Agent waiting to re-read with the AI (busy). Attempt ${attempts + 1} of ${maxAttempts} at about ${at}. It goes on by itself; nobody needs to do anything yet.`;
+}
+
+/** While an open invoice waits for the AI, load it again every few seconds, so what the agent did shows by itself. */
+export function useRereadRefresh(invoice, reload) {
+  const watching = rereadWatching(invoice);
+  const latest = React.useRef(reload);
+  latest.current = reload;
+  React.useEffect(() => {
+    if (!watching) return undefined;
+    const t = setInterval(() => Promise.resolve(latest.current()).catch(() => {}), REREAD_POLL_MS);
+    return () => clearInterval(t);
+  }, [watching]);
+}
+
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
-/** The "Done by the agent" list, or nothing when the agent did nothing on its own. */
+/** The "Done by the agent" list, and what it is still waiting for; nothing when there is neither. */
 export function AgentDone({ invoice }) {
   const items = agentDoneItems(invoice);
-  if (!items.length) return null;
-  return h(
+  const waiting = rereadText(invoice);
+  if (!items.length && !waiting) return null;
+  const note = waiting && h('p', { className: 'agent-waiting', role: 'status' }, waiting);
+  if (!items.length) return note;
+  const list = h(
     'section',
     { className: 'agent-done', 'aria-label': 'Done by the agent' },
     h('h3', { className: 'agent-done-title' }, 'Done by the agent'),
@@ -63,6 +97,7 @@ export function AgentDone({ invoice }) {
       ),
     ),
   );
+  return note ? h(React.Fragment, null, note, list) : list;
 }
 
 // ---------- recording a delivery slip (the roles in Settings: slipRecorderRoles) ----------

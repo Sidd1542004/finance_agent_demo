@@ -13,6 +13,8 @@ import { recordAudit } from './runs.js';
 import { systemActor } from '../auth/roles.js';
 import { createTimeline, withTimeline } from '../clock.js';
 import { timeLeftMs } from '../llm/deadline.js';
+import { withPacing } from '../llm/pace.js';
+import { kickRereads } from './reread.js';
 
 // ---------- the AI reader, patient with rate limits (demo loader only) ----------
 //
@@ -22,8 +24,12 @@ import { timeLeftMs } from '../llm/deadline.js';
 // and the invoice was then read by the rules reader and flagged "AI reader
 // unavailable" (seen on 18 Nov: the 9th invoice of a load). So the loader spaces
 // its calls and, on a rate limit, waits as long as Groq asks and tries again,
-// while the request has time for it. If it runs out (not normal conditions), the
-// usual fallback applies. Uploads and email imports are not affected.
+// while the request has time for it. And the whole load is paced (llm/pace.js):
+// every Groq call in it, the readings and the supplier emails the agent drafts,
+// waits until Groq's own figures say there is room, so in normal conditions
+// nothing is refused at all and the agent's automations run as they load. If the
+// time runs out, the usual fallback applies and the invoice waits to be read
+// again by the AI (services/reread.js). Uploads and email imports are not affected.
 
 export const PATIENCE = { gapMs: 1000, maxOneWaitMs: 30000, maxWaitMs: 150000, reserveMs: 20000 };
 const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,8 +85,8 @@ export const DEMO_TIMELINE = Object.freeze({
   rejectGst: '2026-10-05T01:00:00.000Z', // SCP-7790, received 2026-10-02
 });
 
-// `by`: the administrator who pressed Load demo month. `reader`: for the tests.
-export async function loadDemoMonth(by = null, { reader = demoReader() } = {}) {
+// `by`: the administrator who pressed Load demo month. `reader`, `pacing`: for the tests.
+export async function loadDemoMonth(by = null, { reader = demoReader(), pacing = {} } = {}) {
   await resetEverything();
   // Pressing the button happens now, so this entry keeps the real time.
   await recordAudit({
@@ -92,14 +98,17 @@ export async function loadDemoMonth(by = null, { reader = demoReader() } = {}) {
     detail: 'Everything was deleted and the demo month loaded. The audit log is kept.',
   });
   const timeline = createTimeline();
-  return withTimeline(timeline, () => loadSamples(timeline, reader));
+  const result = await withPacing(() => withTimeline(timeline, () => loadSamples(timeline, reader)), pacing);
+  // After the timeline: an invoice still waiting for the AI is read again now, not "last month".
+  kickRereads();
+  return result;
 }
 
 async function loadSamples(timeline, reader) {
   const ids = {};
   const submit = async (sample) => {
     const invoice = await Invoice.create({ source: { kind: 'sample', sampleId: sample.id, filename: `${sample.invoiceNumber}.txt` }, rawText: renderInvoiceText(sample) });
-    await processInvoice(invoice, { reader });
+    await processInvoice(invoice, { reader, queueNow: false });
     return invoice._id;
   };
   // Received in the order they are processed: duplicate and quantity checks look

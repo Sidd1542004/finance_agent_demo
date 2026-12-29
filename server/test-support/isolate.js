@@ -58,6 +58,8 @@ export const TEST_SETTINGS = Object.freeze({
   GROQ_API_KEY: '',
   GROQ_MODEL: '',
   GROQ_VISION_MODEL: '',
+  // No re-read of its own during a test: the tests of the queue run it themselves.
+  AI_RETRY_DELAYS_SECONDS: '900,900,900,900,900',
   GROQ_CLASSIFY_REASONING_EFFORT: '',
   ORCHESTRATOR_BUDGET_SECONDS: '120',
   ORCHESTRATOR_STEP_SECONDS: '60',

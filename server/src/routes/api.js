@@ -40,6 +40,7 @@ import { getMyTasks } from '../services/myTasks.js';
 import { invoiceState } from '../services/invoiceState.js';
 // Loading it switches on the agent's automations (services/automation.js sets the hooks in invoices.js).
 import { handledToday, unscheduledPayments, automationSettings } from '../services/automation.js';
+import { kickRereads } from '../services/reread.js';
 import { recordGoodsReceipt, recordPurchaseOrder } from '../services/receipts.js';
 
 const MAX_TEXT = 200_000;
@@ -148,6 +149,7 @@ api.get(
   '/my-tasks',
   wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
+    kickRereads(); // invoices waiting for the AI reader go on being read again, in the background
     res.json(await getMyTasks(actorOf(req)));
   }),
 );
@@ -165,7 +167,9 @@ api.get(
 api.get(
   '/invoices/:id',
   wrap(async (req, res) => {
-    res.json(await getInvoiceDetail(requireId(req), actorOf(req)));
+    const detail = await getInvoiceDetail(requireId(req), actorOf(req));
+    if (['waiting', 'running'].includes(detail.invoice.reread?.status)) kickRereads();
+    res.json(detail);
   }),
 );
 

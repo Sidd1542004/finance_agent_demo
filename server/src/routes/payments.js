@@ -12,6 +12,7 @@ import { simBank, paymentExecutor, paymentNotices, emailDelivery } from '../serv
 import { paymentCalendar } from '../services/invoices.js';
 import { SimBankError, SCENARIOS } from '../bank/simBank.js';
 import { tick as automationTick } from '../services/automation.js';
+import { kickRereads } from '../services/reread.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
@@ -38,6 +39,7 @@ export function registerPaymentCron(router) {
     } catch (err) {
       automation = { error: String(err?.message || err).slice(0, 300) };
     }
+    kickRereads(); // invoices waiting to be read again by the AI reader: in the background (services/reread.js)
     res.json({ ...payments, automation });
   });
   router.get('/tick', tick);

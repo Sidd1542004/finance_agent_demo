@@ -5,10 +5,11 @@
 import { runAgent } from '../agent/core/loop.js';
 import { stamp, stampIso } from '../clock.js';
 import { createInvoiceAgent } from '../agent/finance/invoiceAgent.js';
-import { createExtractor, createVisionReader, extractWithRules } from '../agent/finance/extract.js';
+import { createExtractor, createVisionReader, extractWithRules, isEmptyReading } from '../agent/finance/extract.js';
 import { createAbrLookup } from '../agent/finance/abr.js';
 import { receivedOnly, normaliseAbn } from '../agent/finance/rules.js';
 import { allowedActions, ActionError, AWAITING_DECISION, readerState } from '../agent/finance/lifecycle.js';
+import { planReread } from '../agent/finance/rereadPlan.js';
 import { payablesSummary, todayIso } from '../agent/finance/due.js';
 import { sampleLedger } from '../integrations/sampleLedger.js';
 import { Invoice, AgentRun, Payment, PurchaseOrder, PaymentJob, SimBankTransaction, OutboxMessage } from '../models/index.js';
@@ -58,11 +59,20 @@ const defaultAgent = createInvoiceAgent({ ...agentParts, extract: extractor.extr
 /** Read invoice text with the configured reader (and its fallback): { reading, fellBack }. See invoiceAgent.js read. */
 export const readInvoiceText = (text) => defaultAgent.read(text);
 
+// The AI reader alone, with no stand-in: throws when it is still unavailable (services/reread.js).
+const aiOnlyAgent = createInvoiceAgent({ ...agentParts, extract: extractor.extract, fallback: null });
+export async function readWithAi(text) {
+  const { reading } = await aiOnlyAgent.read(text);
+  if (isEmptyReading(reading)) throw Object.assign(new Error('The AI reader returned no invoice fields.'), { code: 'bad_output' });
+  return reading;
+}
+
 // What the agent does on its own after its checks and after an approval (services/automation.js
 // sets these when it is loaded; it imports this file, so it is not imported here). Never throws
 // into the caller: a failed automation leaves the invoice where the agent or the person put it.
-export const automationHooks = { afterAgent: null, afterApproval: null };
-async function runHook(name, id, log = console) {
+// rereadQueued: services/reread.js, when an invoice starts waiting to be read again by the AI.
+export const automationHooks = { afterAgent: null, afterApproval: null, rereadQueued: null };
+export async function runHook(name, id, log = console) {
   const hook = automationHooks[name];
   if (!hook) return;
   try {
@@ -72,12 +82,21 @@ async function runHook(name, id, log = console) {
   }
 }
 
+/** Queue it, drop it from the queue, or leave it, after a run (agent/finance/rereadPlan.js). True if it now waits. */
+async function planRereadFor(invoice) {
+  const stored = await Invoice.findById(invoice._id).select('reread').lean();
+  const next = planReread(invoice, stored?.reread || null, { now: Date.now(), delaysMs: config.aiRetryDelaysSeconds.map((s) => s * 1000) });
+  if (next !== undefined) await Invoice.updateOne({ _id: invoice._id }, { $set: { reread: next } });
+  return next?.status === 'waiting';
+}
+
 // `reading`: a scan or photo the vision reader has already read (see uploads.js), or a
 // mailbox import read before its invoice was created (with `fellBack`: how it was read).
 // `reader`: { extract, fallback } for this run instead of the configured reader. Only
 // the demo loader passes one (services/demo.js: the AI reader, patient with rate limits).
 // `automate`: false to skip the agent's automations after the run (Load demo month's history).
-export async function processInvoice(invoice, { reading = null, fellBack = null, reader = null, automate = true } = {}) {
+// `queueNow`: false when the caller starts the re-read queue itself, once it is finished.
+export async function processInvoice(invoice, { reading = null, fellBack = null, reader = null, automate = true, queueNow = true } = {}) {
   const agent = reader ? createInvoiceAgent({ ...agentParts, ...reader }) : defaultAgent;
   // The policy this run checks against, fixed for the whole run and kept on it
   // ("Checked at 99% match threshold (policy v3)"). A later save does not change it.
@@ -106,7 +125,10 @@ export async function processInvoice(invoice, { reading = null, fellBack = null,
   run.status = result.outcome || 'failed';
   run.finishedAt = stamp();
   await run.save();
+  // Read by the rules reader because the AI was busy: it waits to be read again by the AI (services/reread.js).
+  const queued = extractor.mode === 'groq' && result.outcome ? await planRereadFor(invoice) : false;
   if (automate && result.outcome) await runHook('afterAgent', invoice._id);
+  if (queued && queueNow) await runHook('rereadQueued', invoice._id);
   return result;
 }
 

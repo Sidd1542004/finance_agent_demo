@@ -3561,6 +3561,15 @@ label.browse-filters {
   border-radius: var(--r);
   background: var(--bg-alt);
 }
+.agent-waiting {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--amber-line);
+  border-left: 4px solid var(--amber);
+  border-radius: var(--r);
+  background: var(--amber-wash);
+  color: var(--amber-ink);
+}
 .agent-done-title {
   margin: 0 0 6px;
   font-size: 15px;

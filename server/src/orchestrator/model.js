@@ -11,6 +11,7 @@
 
 import { performance } from 'node:perf_hooks';
 import { groqJson, GroqError } from '../llm/groq.js';
+import { isPaced } from '../llm/pace.js';
 
 const MIN_PAUSE_MS = 5000;
 const DEFAULT_PAUSE_MS = 20000;
@@ -40,7 +41,8 @@ export function resetModelPause() {
 export async function callModel({ purpose, apiKey, model, system, user, maxTokens, timeoutMs, reasoningEffort = null, fetchImpl = undefined, now = Date.now }) {
   const call = { purpose, model, ms: 0, promptTokens: null, completionTokens: null, outcome: 'ok' };
   if (!apiKey) return { ok: false, code: (call.outcome = 'not_configured'), call };
-  if (modelPaused(now())) return { ok: false, code: (call.outcome = 'rate_limit'), call };
+  // Paced work (Load demo month, the re-read queue) waits for its turn instead (llm/pace.js).
+  if (!isPaced() && modelPaused(now())) return { ok: false, code: (call.outcome = 'rate_limit'), call };
   const started = performance.now();
   try {
     const value = await groqJson({

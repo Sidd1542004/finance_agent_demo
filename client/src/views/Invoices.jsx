@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AgentDone, scheduleProblemText } from '../simple/agentDone.js';
+import { AgentDone, scheduleProblemText, useRereadRefresh } from '../simple/agentDone.js';
 import { api } from '../api.js';
 import {
   money,
@@ -120,6 +120,9 @@ export default function InvoicesView({ health, user, onError, openId = null }) {
       }
     })();
   }, [select, refreshList, openId]);
+
+  // An invoice waiting for the AI reader is loaded again by itself until it has been read.
+  useRereadRefresh(detail?.invoice, () => select(detail.invoice._id));
 
   // Run an action with a busy flag and one place for errors.
   const run = async (kind, action) => {
