@@ -12,6 +12,7 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { E2E_DIR, accounts, httpCredentials, isLocal } from './lib/env.js';
 import { bypassFor } from './lib/bypass.js';
+import { deliveryProblem, setupProblem } from './lib/delivery.js';
 import { createRecord, writeReports } from './lib/record.js';
 
 const BASE = process.env.BASE;
@@ -1083,22 +1084,29 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       },
       { skip: mailboxSkip, slowOk: true },
     );
-    await step('admin', 'nothing was sent outside the simulated outbox', async () => {
+    await step('admin', 'nothing was sent to a real supplier', async () => {
       const req = ada.context().request;
       const notices = await (await req.get('/api/payment-notices')).json();
-      expect.soft(notices.delivery?.mode, `email delivery: ${notices.delivery?.note || ''}`).toBe('simulated_outbox');
-      for (const n of notices.items || []) if (n.delivery?.mode) expect.soft(n.delivery.mode, `payment notice to ${n.to || 'a supplier'}`).toBe('simulated_outbox');
-      // The supplier query: the reviewer's on the SCP-7731 sample, or (automations on) the agent's on HOS-10517.
-      if (AUTO && !TRUSTED) return { note: `${FLOW}: no supplier query was sent; payment notices checked.` };
-      const queried = AUTO ? (await statusCounts()).items.find((i) => i.extracted?.invoiceNumber === 'HOS-10517')?._id : scpId;
-      expect(queried, AUTO ? 'HOS-10517 is in the demo month' : 'the SCP-7731 sample was added').toBeTruthy();
-      const disputes = await (await req.get(`/api/invoices/${queried}/disputes`)).json();
-      const sent = (disputes.items || disputes || []).filter((d) => d.status !== 'draft' && d.status !== 'discarded');
-      expect.soft(sent.length, 'the supplier query was sent').toBeGreaterThan(0);
-      for (const d of sent) {
-        expect.soft(d.delivery?.mode, 'the supplier query stayed in the simulated outbox').toBe('simulated_outbox');
-        expect.soft(d.delivery?.deliveredTo ?? null, 'delivered to nobody').toBeNull();
+      const server = notices.delivery;
+      expect.soft(setupProblem(server), 'the server’s email setup').toBeNull();
+      const emails = (notices.items || []).filter((n) => n.status === 'sent' || n.delivery?.mode).map((n) => ({ what: 'payment notice', to: n.to, delivery: n.delivery }));
+      // Every supplier query of every invoice, whoever sent it (the agent or a person).
+      const { items } = await statusCounts();
+      const queries = {};
+      for (const i of items) {
+        const disputes = await (await req.get(`/api/invoices/${i._id}/disputes`)).json();
+        queries[i._id] = (disputes.items || []).filter((d) => d.sentAt || d.delivery);
+        for (const d of queries[i._id]) emails.push({ what: `supplier query about ${d.invoiceNumber}`, to: d.to, delivery: d.delivery });
       }
+      for (const e of emails) expect.soft(deliveryProblem(e, server), e.what).toBeNull();
+      const how = server?.mode === 'test_recipient' ? 'delivered to the test recipient' : 'kept in the simulated outbox';
+      const note = `${emails.length} email${emails.length === 1 ? '' : 's'} checked: ${how}.`;
+      // The supplier query: the reviewer's on the SCP-7731 sample, or (automations on) the agent's on HOS-10517.
+      if (AUTO && !TRUSTED) return { note: `${note} ${FLOW}: no supplier query was expected.` };
+      const queried = AUTO ? items.find((i) => i.extracted?.invoiceNumber === 'HOS-10517')?._id : scpId;
+      expect(queried, AUTO ? 'HOS-10517 is in the demo month' : 'the SCP-7731 sample was added').toBeTruthy();
+      expect.soft(queries[queried]?.length ?? 0, 'the supplier query was sent').toBeGreaterThan(0);
+      return { note };
     });
 
     // ===== recovery: Load demo month again mid-run =====

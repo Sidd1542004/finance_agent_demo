@@ -120,7 +120,8 @@ In this order:
   the dashboard; the Ask refusal.
 - **Admin:** the Full view report CSV starts with `Section,Item,Value`; (locally) Check the
   mailbox now (if the server's scheduled poll imported the email first, the step checks
-  that import instead and says so); nothing was sent outside the simulated outbox.
+  that import instead and says so); nothing was sent to a real supplier
+  (emails stay in the simulated outbox, or go only to the server's `TEST_EMAIL_RECIPIENT`).
 - **Recovery:** Load demo month again mid-run, all four back to the dashboard (both times are
   in the report), the counts reset; then two people on one invoice: the approver approves
   while the reviewer is deciding, and the reviewer is told it changed.
