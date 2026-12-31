@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAgentQueue, wakeAgentQueue } from './agentQueue.js';
 import { api, SIGNED_OUT, PASSWORD_CHANGE } from './api.js';
 import { useBusy } from './shared.jsx';
 import { hasRole, ROLE_LABEL } from './format.js';
@@ -92,13 +93,20 @@ export default function App() {
     loadStatus().catch((err) => setError(err.message));
   }, [userId, loadStatus]);
   // The header's count of invoices read by the rules reader, refreshed as the person moves around.
+  const loadSummary = useCallback(
+    () =>
+      api
+        .invoiceSummary()
+        .then(setSummary)
+        .catch(() => setSummary(null)),
+    [],
+  );
   useEffect(() => {
     if (!userId) return;
-    api
-      .invoiceSummary()
-      .then(setSummary)
-      .catch(() => setSummary(null));
-  }, [userId, tab, version]);
+    loadSummary();
+    wakeAgentQueue();
+  }, [userId, tab, version, loadSummary]);
+  useAgentQueue(userId, api.agentQueue, loadSummary);
 
   // Back from connecting a mailbox: the server redirects to /?ingestion=connected|error&provider=..&code=..
   // (a code, never a token). Say what happened, open Admin, and tidy the address bar.

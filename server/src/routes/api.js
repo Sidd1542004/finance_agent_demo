@@ -40,7 +40,7 @@ import { getMyTasks } from '../services/myTasks.js';
 import { invoiceState } from '../services/invoiceState.js';
 // Loading it switches on the agent's automations (services/automation.js sets the hooks in invoices.js).
 import { handledToday, unscheduledPayments, automationSettings } from '../services/automation.js';
-import { kickRereads } from '../services/reread.js';
+import { workQueue } from '../services/reread.js';
 import { recordGoodsReceipt, recordPurchaseOrder } from '../services/receipts.js';
 
 const MAX_TEXT = 200_000;
@@ -115,6 +115,17 @@ api.get('/status', (req, res) => {
   });
 });
 
+// The agent's waiting work (services/reread.js). Every open page calls this while something waits: one
+// step is done inside the request, so it also works where nothing runs between requests (Vercel).
+// It can only do what was already due, so any role may call it. { waiting, nextInMs }.
+api.post(
+  '/agent/queue',
+  wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await workQueue());
+  }),
+);
+
 // The agent's policy: read by any role, changed by administrators (routes/settings.js).
 api.use('/settings', createSettingsRouter());
 
@@ -149,7 +160,6 @@ api.get(
   '/my-tasks',
   wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    kickRereads(); // invoices waiting for the AI reader go on being read again, in the background
     res.json(await getMyTasks(actorOf(req)));
   }),
 );
@@ -167,9 +177,7 @@ api.get(
 api.get(
   '/invoices/:id',
   wrap(async (req, res) => {
-    const detail = await getInvoiceDetail(requireId(req), actorOf(req));
-    if (['waiting', 'running'].includes(detail.invoice.reread?.status)) kickRereads();
-    res.json(detail);
+    res.json(await getInvoiceDetail(requireId(req), actorOf(req)));
   }),
 );
 

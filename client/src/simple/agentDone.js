@@ -41,7 +41,12 @@ export const rereadWatching = (invoice, now = Date.now()) =>
 /** "Agent waiting to re-read with the AI (busy)", with the attempts made so far; null when it is not waiting. */
 export function rereadText(invoice) {
   if (!rereadWaiting(invoice)) return null;
-  const { attempts = 0, maxAttempts, status, nextAt } = invoice.reread;
+  const { attempts = 0, maxAttempts, status, nextAt, stage, code, reason } = invoice.reread;
+  if (stage === 'act') {
+    // On record while the agent works; said only if it did not finish.
+    if (status === 'running' || (code === 'interrupted' && new Date(nextAt) > new Date())) return null;
+    return `The agent has not finished its next step on this invoice (${String(reason || 'it was stopped').replace(/\.$/, '')}). It tries again by itself; nobody needs to do anything yet.`;
+  }
   if (status === 'running') return `Agent waiting to re-read with the AI (busy). Trying now (attempt ${attempts} of ${maxAttempts}).`;
   const at = nextAt ? new Date(nextAt).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' }) : 'soon';
   return `Agent waiting to re-read with the AI (busy). Attempt ${attempts + 1} of ${maxAttempts} at about ${at}. It goes on by itself; nobody needs to do anything yet.`;
@@ -54,7 +59,11 @@ export function useRereadRefresh(invoice, reload) {
   latest.current = reload;
   React.useEffect(() => {
     if (!watching) return undefined;
-    const t = setInterval(() => Promise.resolve(latest.current()).catch(() => {}), REREAD_POLL_MS);
+    const refresh = () => {
+      window.dispatchEvent(new Event('foa:agent-wake')); // agentQueue.js: the open page keeps it going
+      return Promise.resolve(latest.current()).catch(() => {});
+    };
+    const t = setInterval(refresh, REREAD_POLL_MS);
     return () => clearInterval(t);
   }, [watching]);
 }

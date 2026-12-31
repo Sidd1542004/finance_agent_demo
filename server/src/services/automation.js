@@ -79,6 +79,7 @@ export const KIND_LABEL = Object.freeze({
   sender_replied: 'Sender asked for the PO number',
   reread: 'Read again with the AI',
   reread_gave_up: 'AI reader stayed unavailable',
+  steps_gave_up: 'Could not finish on its own',
 });
 
 const PROBLEM_TEXT = {
@@ -257,14 +258,24 @@ async function emailSupplier(inv) {
   const asked = inv.automation?.queried || [];
   const fresh = problems.filter((p) => !asked.includes(p));
   if (!fresh.length) return; // never a second email about the same problem
-  // A query is already open: a person has it. Unless it is the agent's own draft, which it did not
-  // get to send (the request was cut off): then it sends that one.
-  const open = await SupplierDispute.findOne({ invoiceId: inv._id, open: true }).lean();
-  if (open && !(open.byAgent && open.status === 'draft' && !open.draft?.editedBy)) return;
-  let dispute;
+  // A query is already open: a person has it. Unless it is the agent's own, from an attempt that was
+  // cut off: then it goes on from there (sends its draft, or records the email it did send).
+  let open = await SupplierDispute.findOne({ invoiceId: inv._id, open: true }).lean();
+  if (open && (!open.byAgent || open.draft?.editedBy)) return;
+  if (open?.status === 'sending') {
+    if (emailDelivery.mode !== 'simulated_outbox') {
+      // It may have gone out: never risk a second email.
+      await Invoice.updateOne({ _id: inv._id }, { $addToSet: { 'automation.queried': { $each: fresh } } });
+      await done(inv, 'supplier_emailed', `Did not email the supplier for certain: sending to ${open.to} was interrupted, so it may or may not have arrived. A person checks it.`);
+      return;
+    }
+    await SupplierDispute.updateOne({ _id: open._id, status: 'sending' }, { $set: { status: 'draft' } });
+    open = { ...open, status: 'draft' };
+  }
+  let dispute = open;
   try {
-    ({ dispute } = await supplierDisputes.draftDispute(inv._id, AGENT, { problems: fresh, ...(slip.length ? { template: await slipTemplate(inv, slip) } : {}) }));
-    dispute = await supplierDisputes.sendDispute(dispute._id, AGENT, { signAs: SIGNED_AS });
+    if (!dispute) ({ dispute } = await supplierDisputes.draftDispute(inv._id, AGENT, { problems: fresh, ...(slip.length ? { template: await slipTemplate(inv, slip) } : {}) }));
+    if (dispute.status !== 'sent') dispute = await supplierDisputes.sendDispute(dispute._id, AGENT, { signAs: SIGNED_AS });
   } catch (err) {
     // Nothing to ask for, or no address on file: a person decides. Recorded once, like an email.
     if (err instanceof HttpError && err.status === 409) {

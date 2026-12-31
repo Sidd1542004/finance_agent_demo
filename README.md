@@ -567,12 +567,21 @@ waiting to re-read with the AI (busy)"**, and an open invoice page refreshes by 
 the AI has read it, the checks and the agent's automations run as for any invoice, and "Done
 by the agent" says so. If the AI stays unavailable, a person has it with the reason, as above.
 An invoice a person decided, held or corrected meanwhile is left alone; a rejected key is not
-retried. The queue is on the invoices themselves, so a restart loses nothing. It runs in the
-background after the request that queued it, for as long as that request may last on Vercel
-(5 minutes), and goes on when someone opens the dashboard or the invoice, and at each
-`/api/cron/tick`.
+retried.
 
-Work that can wait (this queue and Load demo month) spaces its Groq calls by the limits Groq
+The queue is on the invoices themselves, so a restart loses nothing. It also holds the agent's own
+next step (emailing the supplier, rejecting) while that runs: if the server stops half way, or the
+email cannot be sent, the step is finished later, with one email, and the invoice says so.
+
+**Who runs it.** On Vercel nothing runs between requests, so the due work is done inside them: every
+open page asks for the next step (`POST /api/agent/queue`) every few seconds while something waits,
+and `/api/cron/tick` does up to five. Any other API request also starts it in the background where
+the server allows that. With no page open and only Vercel's daily cron, waiting invoices wait for
+the next visit or tick: call the tick every few minutes to avoid that (see docs/payments.md).
+
+**Load demo month** never waits for Groq. It reads every sample at once with a short time limit and
+answers in seconds; the samples Groq refuses are read by the queue over the next minutes, and their
+emails, rejections and sample payments follow. The queue spaces its Groq calls by the limits Groq
 reports on each answer (`llm/pace.js`), so there is no plan to configure.
 
 `GET /api/invoices/summary` (signed in, any role) reports `readerFallback`: how many

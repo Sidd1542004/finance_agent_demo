@@ -86,6 +86,7 @@ export const TEST_SETTINGS = Object.freeze({
   PAYMENT_DEFAULT_TIME: '',
   SIM_BANK_BSB_PREFIX: '',
   SIM_BANK_DELAYED_SECONDS: '',
+  VERCEL: '', // not on Vercel: background work runs (services/reread.js)
   SIM_BANK_DELAY_SECONDS: '',
   SIM_BANK_OPENING_BALANCE: '',
   SIM_BANK_TEMPORARY_FAILURES: '',

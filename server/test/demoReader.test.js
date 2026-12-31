@@ -1,9 +1,6 @@
-// "Load demo month" with the AI reader (services/demo.js patientReader): Groq's
-// per-minute limits refuse some calls while the loader reads ten invoices in a
-// row. The loader waits as long as Groq asks and tries again, so no demo invoice
-// is left "AI reader unavailable" (the badge is 0) and every one ends in its
-// usual state. A stand-in plays the AI reader here: the rules reader's answers,
-// with some calls refused with 429 first. No network, no real waiting.
+// "Load demo month" when the AI reader refuses some calls (services/demo.js): the load never waits.
+// The refused samples are read by the rules reader and counted in the badge; the queue reads them
+// again (demoPace.test.js). A stand-in plays the AI reader: the rules reader's answers. No network.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,15 +10,14 @@ const db = await startTestDatabase();
 testEnv(db.uri);
 const { ensureDatabase } = await import('../src/app.js');
 await ensureDatabase();
-const { loadDemoMonth, patientReader, PATIENCE } = await import('../src/services/demo.js');
-const { readerFallback, readerFallbackStatus } = await import('../src/services/invoices.js');
+const { loadDemoMonth, LOAD } = await import('../src/services/demo.js');
+const { readerFallbackStatus } = await import('../src/services/invoices.js');
 const { extractWithRules } = await import('../src/agent/finance/extract.js');
 const { GroqError } = await import('../src/llm/groq.js');
-const { withDeadline } = await import('../src/llm/deadline.js');
+const { timeLeftMs } = await import('../src/llm/deadline.js');
 const { Invoice } = await import('../src/models/index.js');
 test.after(() => db.stop());
 
-const quiet = { warn() {}, error() {} };
 const limited = (retryAfterMs = 7000) => new GroqError('rate_limit', 'Groq rate limit reached. Wait a moment and process the invoice again.', { retryAfterMs });
 
 /** The stand-in AI reader: refuses the calls listed in `refuse` (by call number) with 429. */
@@ -38,16 +34,15 @@ function standIn(refuse) {
   return s;
 }
 
-/** A clock that only moves when the loader sleeps. */
-function fakeClock() {
-  const c = { t: Date.parse('2026-11-28T00:00:00Z'), slept: [] };
-  c.now = () => c.t;
-  c.sleep = async (ms) => {
-    c.slept.push(ms);
-    c.t += ms;
-  };
-  return c;
-}
+/** Read with the stand-in, and the rules reader when it refuses (as invoiceAgent.js read does). */
+const readWith = (ai) => async (text) => {
+  try {
+    return { reading: await ai.extract(text), fellBack: null };
+  } catch (err) {
+    const fellBack = { code: err.code, reason: err.message, at: new Date().toISOString() };
+    return { reading: extractWithRules(text, { fallback: fellBack }), fellBack };
+  }
+};
 
 // What the demo month always produces (demoTimeline.test.js), by sample.
 const EXPECTED = [
@@ -63,75 +58,35 @@ const EXPECTED = [
   ['clean', 'needs_review'],
 ];
 
-test('Load demo month with a rate-limited AI reader: badge 0, every demo invoice in its expected state', async () => {
-  // Calls 2 and 5 refused once; the 9th invoice (call 11 after two retries) refused twice in a row, as on 18 Nov.
-  const ai = standIn([2, 5, 11, 12]);
-  const clock = fakeClock();
-  const result = await loadDemoMonth(null, { reader: { extract: patientReader(ai.extract, { sleep: clock.sleep, now: clock.now }), fallback: readerFallback(quiet) } });
-
-  assert.equal(ai.refused, 4, 'the stand-in did refuse calls');
-  assert.equal(ai.calls, 10 + 4, 'each refused call was tried again');
-  assert.equal(clock.slept.filter((ms) => ms === 7000).length, 4, 'each rate limit waited as long as Groq asked (Retry-After 7 s)');
-
+test('a refused reading is not waited for: that sample is flagged, the others are as usual', async () => {
+  const started = Date.now();
+  const ai = standIn([9]);
+  const result = await loadDemoMonth(null, { read: readWith(ai) });
+  assert.equal(ai.calls, 9, 'one reading a sample; the copy is the same document');
+  assert.ok(Date.now() - started < 10000);
   assert.deepEqual(result.invoices, { payment_pending: 2, needs_review: 7, rejected: 1 });
-  const invoices = await Invoice.find().sort({ _id: 1 }).select('source.sampleId status aiFallback checks').lean();
+  const invoices = await Invoice.find().sort({ _id: 1 }).select('source.sampleId status aiFallback').lean();
   assert.deepEqual(
     invoices.map((i) => [i.source.sampleId, i.status]),
     EXPECTED,
   );
   assert.deepEqual(
-    invoices.filter((i) => i.aiFallback || (i.checks || []).some((c) => c.id === 'ai_reader_unavailable')).map((i) => i.source.sampleId),
-    [],
-    'no invoice was read by the rules reader as a fallback',
-  );
-  assert.equal((await readerFallbackStatus()).invoicesWaiting, 0, 'the "AI reader unavailable" badge is 0');
-});
-
-test('the loader spaces its calls, and stops waiting when the request has no time left (then the usual fallback applies)', async () => {
-  // Spacing: two calls in a row are at least gapMs apart.
-  const clock = fakeClock();
-  const ok = patientReader(async () => 'read', { sleep: clock.sleep, now: clock.now });
-  await ok('a');
-  await ok('b');
-  assert.deepEqual(clock.slept, [PATIENCE.gapMs]);
-
-  // Always refused: waits until the next wait would cut into the reserve, then gives the 429 back.
-  const late = fakeClock();
-  let calls = 0;
-  const never = patientReader(
-    async () => {
-      calls += 1;
-      throw limited(10_000);
-    },
-    { sleep: late.sleep, now: late.now },
-  );
-  await assert.rejects(
-    withDeadline(late.t + 35_000, () => never('x')),
-    (err) => err.code === 'rate_limit',
-  );
-  assert.equal(calls, 2, 'one 10 s wait fits (35 s left, 20 s reserve), a second would not');
-
-  // Other errors are not waited on: the usual fallback handles them at once.
-  const other = patientReader(
-    async () => {
-      throw new GroqError('auth', 'Groq rejected the API key.');
-    },
-    { sleep: fakeClock().sleep },
-  );
-  await assert.rejects(other('x'), (err) => err.code === 'auth');
-});
-
-test('control: the same refusal without the waiting leaves the 9th invoice "AI reader unavailable" (what happened on 18 Nov)', async () => {
-  const ai = standIn([9]);
-  await loadDemoMonth(null, { reader: { extract: ai.extract, fallback: readerFallback(quiet) } });
-  const flagged = await Invoice.find({ aiFallback: { $ne: null } })
-    .select('source.sampleId aiFallback.code')
-    .lean();
-  assert.deepEqual(
-    flagged.map((i) => [i.source.sampleId, i.aiFallback.code]),
+    invoices.filter((i) => i.aiFallback).map((i) => [i.source.sampleId, i.aiFallback.code]),
     [['service-no-slip', 'rate_limit']],
   );
   assert.equal((await readerFallbackStatus()).invoicesWaiting, 1);
+});
+
+test('every reading in the load has a short time limit', async () => {
+  const left = [];
+  await loadDemoMonth(null, {
+    read: async (text) => {
+      left.push(timeLeftMs());
+      return { reading: extractWithRules(text), fellBack: null };
+    },
+  });
+  assert.equal(left.length, 9);
+  assert.ok(Math.max(...left) <= LOAD.readMs && LOAD.totalMs <= 20000);
 });
 
 test('without a key the loader reads with the rules reader as before, and the badge has nothing to count', async () => {

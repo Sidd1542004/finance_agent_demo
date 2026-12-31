@@ -260,7 +260,8 @@ const invoiceSchema = new Schema(
     // Read by the rules reader because the AI reader failed: { code, reason, at, since }. Cleared when
     // the AI reader reads it again. See invoiceAgent.js (ai_reader_unavailable).
     aiFallback: { type: Mixed, default: null },
-    // Waiting to be read again by the AI reader, which was busy (services/reread.js): { status: waiting |
+    // The agent's waiting work (services/reread.js): to be read again by the AI reader, which was busy, or
+    // (stage 'act') the agent's own steps after its checks, which were cut off or failed: { stage, status: waiting |
     // running | done | gave_up | cancelled, attempts, maxAttempts, since, nextAt, leaseUntil, code, reason, endedAt }.
     reread: { type: Mixed, default: null },
     // Set only when the (simulated) bank confirmed the payment: { txnRef, confirmedAt, amount, simulated }

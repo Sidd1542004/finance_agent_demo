@@ -2,8 +2,8 @@
 // is left of it this minute (x-ratelimit-limit-tokens, x-ratelimit-remaining-tokens), so
 // nothing about a plan is written here: the free tier waits, a paid one hardly does.
 //
-// Only work that can wait is paced: whatever runs inside withPacing (Load demo month, and
-// the queue that reads invoices again with the AI). Every Groq call made inside it, the
+// Only work that can wait is paced: whatever runs inside withPacing (the queue
+// that reads invoices again with the AI). Every Groq call made inside it, the
 // reading of an invoice and the drafting of a supplier email alike, waits until there is
 // room for it. A person's own upload or question never waits here.
 

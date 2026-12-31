@@ -20,6 +20,7 @@ import {
   rereadText,
   rereadWatching,
 } from '../src/simple/agentDone.js';
+import { nextAskMs, madeProgress } from '../src/agentQueue.js';
 import { documentButtons, recordedSlipText } from '../src/documentView.js';
 import { paymentWarnings } from '../src/simple/flows.js';
 import { formatValue, valueProblem, changedValues, toggleRole, isAmount, isRoles } from '../src/policyForm.js';
@@ -270,6 +271,19 @@ test('an open invoice keeps refreshing while it waits, and for a minute after, w
   assert.equal(watching('done', 61), false);
   assert.equal(watching('gave_up', 5), false);
   assert.equal(rereadWatching({ reread: null }, now), false);
+});
+
+test('an open page asks again only while something waits; an unfinished step is said on the invoice', () => {
+  assert.equal(nextAskMs({ waiting: 0, nextInMs: null }), null);
+  assert.equal(nextAskMs({ waiting: 2, nextInMs: 0 }), 4000);
+  assert.equal(nextAskMs({ waiting: 2, nextInMs: 9000 }), 9000);
+  assert.equal(nextAskMs({ waiting: 2, nextInMs: 90000 }), 15000);
+  assert.equal(madeProgress({ did: { read: 0, waiting: 1 } }), false);
+  assert.equal(madeProgress({ did: { acted: 1 } }), true);
+  const step = (more) =>
+    rereadText({ reread: { status: 'waiting', stage: 'act', nextAt: new Date(Date.now() + 60000).toISOString(), reason: 'The email could not be sent.', ...more } });
+  assert.match(step({ code: 'act_failed' }), /has not finished its next step on this invoice \(The email could not be sent\)\. It tries again by itself/);
+  assert.equal(step({ code: 'interrupted' }), null, 'nothing is said while the agent is at work');
 });
 
 test('waiting for a busy AI reader: said on the invoice, then what the agent did once it could', () => {

@@ -75,7 +75,7 @@ export async function groqChat({
 }) {
   if (!apiKey) throw new GroqError('not_configured', 'GROQ_API_KEY is not set.');
 
-  // Work that can wait (Load demo month, the re-read queue) waits here for room in Groq's limits.
+  // Work that can wait (the re-read queue) waits here for room in Groq's limits.
   await awaitRoom(model, body);
 
   // The request's deadline caps the budget: no call (or retry) waits past it.

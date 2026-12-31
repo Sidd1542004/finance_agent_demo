@@ -16,7 +16,7 @@ globalThis.fetch = async (url, opts) => {
   return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer(JSON.parse(opts.body))) } }] }), { status: 200, headers: json });
 };
 
-const t = await startApp({ GROQ_API_KEY: 'test-groq-key', GROQ_MODEL: 'stand-in-model', AGENT_AUTOMATION: 'on' });
+const t = await startApp({ GROQ_API_KEY: 'test-groq-key', GROQ_MODEL: 'stand-in-model', AGENT_AUTOMATION: 'on', CRON_SECRET: 'a-test-cron-secret-of-at-least-32-characters' });
 test.after(async () => {
   globalThis.fetch = realFetch;
   await t.stop();
@@ -35,6 +35,7 @@ function answer(body) {
 
 const reviewer = await t.signIn('reviewer');
 const admin = await t.signIn('admin');
+const none = { read: 0, acted: 0, waiting: 0, gave_up: 0, cancelled: 0 };
 const pacing = { sleep: async () => {}, gapMs: 0 };
 const later = (minutes) => () => new Date(Date.now() + minutes * 60000);
 const run = (minutes, more = {}) => runDueRereads({ now: later(minutes), pacing, ...more });
@@ -65,7 +66,7 @@ test('busy: it waits in the queue; once the AI reads it, the checks run again an
 
   // Not due yet: Groq is not called.
   const before = groq.calls;
-  assert.deepEqual(await run(0), { read: 0, waiting: 0, gave_up: 0, cancelled: 0 });
+  assert.deepEqual(await run(0), { ...none });
   assert.equal(groq.calls, before);
 
   // Still busy: nothing on the invoice changes, it waits longer.
@@ -85,7 +86,7 @@ test('busy: it waits in the queue; once the AI reads it, the checks run again an
   assert.equal(await OutboxMessage.countDocuments({ kind: 'supplier_dispute' }), 1);
   assert.ok(await AuditEvent.exists({ subjectId: String(inv._id), action: 'auto_reread', actor: 'Agent' }));
   assert.equal(inv.approval, null, 'the agent never approves');
-  assert.deepEqual(await run(600), { read: 0, waiting: 0, gave_up: 0, cancelled: 0 }, 'only once');
+  assert.deepEqual(await run(600), { ...none }, 'only once');
 });
 
 test('the other automations run after the re-read too: unmatched rejected, a clean invoice ready to approve', async () => {
@@ -170,7 +171,7 @@ test('a person who takes the invoice over is not overruled', async () => {
   assert.equal((await get(corrected._id)).reread.status, 'cancelled');
   groq.busy = false;
   const calls = groq.calls;
-  assert.deepEqual(await run(60), { read: 0, waiting: 0, gave_up: 0, cancelled: 1 });
+  assert.deepEqual(await run(60), { ...none, cancelled: 1 });
   assert.equal(groq.calls, calls, 'and Groq is not asked');
   assert.equal((await get(held._id)).hold.note, 'I am calling them.');
 
@@ -238,4 +239,95 @@ test('it starts by itself in the background after the upload has answered', asyn
     config.aiRetryDelaysSeconds = saved;
   }
   assert.equal((await admin.get('/api/invoices/summary')).data.readerFallback.invoicesWaiting, 0);
+});
+
+test('the email could not be sent: the agent tries again, and one email goes out', async () => {
+  const { emailDelivery } = await import('../src/services/paymentSystem.js');
+  const real = emailDelivery.deliver;
+  let failures = 2;
+  emailDelivery.deliver = async (m) => {
+    if (failures-- > 0) throw new Error('Resend returned an error (429)');
+    return real(m);
+  };
+  try {
+    const { invoice } = (await reviewer.post('/api/invoices', { sampleId: 'price-variance' })).data;
+    let inv = await get(invoice._id);
+    assert.deepEqual([inv.reread.status, inv.reread.stage, inv.reread.code], ['waiting', 'act', 'act_failed']);
+    assert.match(inv.reread.reason, /could not be sent/);
+    assert.equal((await SupplierDispute.findOne().lean()).status, 'draft');
+    assert.doesNotMatch(JSON.stringify((await reviewer.get('/api/my-tasks')).data), /Waiting to re-read/, 'it was read');
+    assert.equal((await run(16)).waiting, 1);
+    assert.equal((await run(60)).acted, 1);
+    inv = await get(invoice._id);
+    assert.deepEqual([inv.status, inv.reread.status, kinds(inv)], ['on_hold', 'done', ['supplier_emailed']]);
+    assert.deepEqual(
+      (await SupplierDispute.find().lean()).map((d) => d.status),
+      ['sent'],
+    );
+    assert.equal(await OutboxMessage.countDocuments({ kind: 'supplier_dispute' }), 1);
+  } finally {
+    emailDelivery.deliver = real;
+  }
+});
+
+test('stopped after the draft, or after the email: the next request finishes it, with one email', async () => {
+  const cut = async (id, more = {}) =>
+    Invoice.updateOne(
+      { _id: id },
+      {
+        $set: {
+          reread: { status: 'waiting', stage: 'act', attempts: 0, maxAttempts: 5, since: new Date().toISOString(), nextAt: new Date(), code: 'interrupted', reason: 'x' },
+          ...more,
+        },
+      },
+    );
+  const { invoice } = (await reviewer.post('/api/invoices', { sampleId: 'price-variance' })).data;
+  assert.equal((await get(invoice._id)).reread, null, 'nothing is left waiting when all went well');
+  // As if the function had ended between the draft and the send.
+  await SupplierDispute.updateOne({}, { $set: { status: 'draft', sentAt: null } });
+  await OutboxMessage.deleteMany({});
+  await cut(invoice._id, { automation: null });
+  assert.equal((await run(1)).acted, 1);
+  assert.deepEqual(kinds(await get(invoice._id)), ['supplier_emailed']);
+  assert.equal((await SupplierDispute.findOne().lean()).status, 'sent');
+  // And between the send and the record of it.
+  await cut(invoice._id, { automation: null });
+  assert.equal((await run(1)).acted, 1);
+  assert.deepEqual(kinds(await get(invoice._id)), ['supplier_emailed']);
+  assert.equal(await OutboxMessage.countDocuments({ kind: 'supplier_dispute' }), 1);
+  assert.equal(await SupplierDispute.countDocuments(), 1);
+  // Stopped after the AI had read and checked it, before the record said so.
+  await SupplierDispute.deleteMany({});
+  await cut(invoice._id, { automation: null });
+  await Invoice.updateOne({ _id: invoice._id }, { $set: { 'reread.reading': true }, $unset: { 'reread.stage': '' } });
+  assert.equal((await run(1)).acted, 1);
+});
+
+test('as on Vercel, with nothing between requests: an open page and the scheduled tick each do the work', async () => {
+  const saved = config.aiRetryDelaysSeconds;
+  config.aiRetryDelaysSeconds = [0.05, 0.05, 0.05];
+  process.env.VERCEL = '1';
+  try {
+    const added = await addWhileBusy('price-variance');
+    groq.busy = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    await reviewer.get('/api/my-tasks');
+    assert.equal((await get(added._id)).reread.status, 'waiting', 'nothing ran in the background');
+    assert.equal((await t.client().post('/api/agent/queue', {})).status, 401);
+    const payer = await t.signIn('payer');
+    const res = await payer.post('/api/agent/queue', {});
+    assert.deepEqual([res.status, res.data.waiting, res.data.nextInMs, res.data.did.read], [200, 0, null, 1]);
+    assert.deepEqual(kinds(await get(added._id)), ['reread', 'supplier_emailed']);
+
+    const second = await addWhileBusy('unknown-supplier');
+    groq.busy = false;
+    await new Promise((r) => setTimeout(r, 100));
+    const tick = await fetch(`${t.base}/api/cron/tick`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } });
+    const body = await tick.json();
+    assert.deepEqual([tick.status, body.queue?.did?.read], [200, 1], JSON.stringify(body));
+    assert.equal((await get(second._id)).status, 'rejected');
+  } finally {
+    delete process.env.VERCEL;
+    config.aiRetryDelaysSeconds = saved;
+  }
 });

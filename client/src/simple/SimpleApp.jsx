@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AGENT_PROGRESS, wakeAgentQueue } from '../agentQueue.js';
 import { api } from '../api.js';
 import { Dashboard, ProblemsPage, navBadges, navKeyFor } from './dashboard.js';
 import Shell from './Shell.jsx';
@@ -79,6 +80,16 @@ export default function SimpleApp({ user, onError, onOpenFull, onScreen = () => 
       .myTasks()
       .then((t) => setBadges(navBadges(t)))
       .catch(() => {});
+  }, [route.screen, loadTasks]);
+
+  // The agent got on with something that was waiting: the open list shows it (no "Loading").
+  useEffect(() => {
+    wakeAgentQueue();
+    const onProgress = () => {
+      if (['home', 'invoices', 'problems'].includes(route.screen)) loadTasks();
+    };
+    window.addEventListener(AGENT_PROGRESS, onProgress);
+    return () => window.removeEventListener(AGENT_PROGRESS, onProgress);
   }, [route.screen, loadTasks]);
 
   const home = () => go({ screen: 'home' });

@@ -8,57 +8,25 @@
 import { Invoice } from '../models/index.js';
 import { sampleInvoices, renderInvoiceText } from '../seed/data.js';
 import { resetEverything } from '../seed/seed.js';
-import { processInvoice, performInvoiceAction, extractor, readerFallback } from './invoices.js';
+import { processInvoice, performInvoiceAction, readInvoiceText, automationHooks } from './invoices.js';
 import { recordAudit } from './runs.js';
 import { systemActor } from '../auth/roles.js';
 import { createTimeline, withTimeline } from '../clock.js';
-import { timeLeftMs } from '../llm/deadline.js';
-import { withPacing } from '../llm/pace.js';
+import { withDeadline } from '../llm/deadline.js';
 import { kickRereads } from './reread.js';
 
-// ---------- the AI reader, patient with rate limits (demo loader only) ----------
+// ---------- the AI reader in the load ----------
 //
-// The loader reads ten invoices with the AI reader one after the other, in one
-// request. Groq's per-minute limits can refuse some of those calls (429); the
-// Groq client's own two short retries (8 s at most each) are not always enough,
-// and the invoice was then read by the rules reader and flagged "AI reader
-// unavailable" (seen on 18 Nov: the 9th invoice of a load). So the loader spaces
-// its calls and, on a rate limit, waits as long as Groq asks and tries again,
-// while the request has time for it. And the whole load is paced (llm/pace.js):
-// every Groq call in it, the readings and the supplier emails the agent drafts,
-// waits until Groq's own figures say there is room, so in normal conditions
-// nothing is refused at all and the agent's automations run as they load. If the
-// time runs out, the usual fallback applies and the invoice waits to be read
-// again by the AI (services/reread.js). Uploads and email imports are not affected.
+// The load answers within seconds, whatever Groq's limits: every sample is read at once, with one
+// short time limit, and nothing waits for a per-minute limit. A sample Groq refuses is read by the
+// rules reader and waits in the queue like any invoice (services/reread.js); once the AI has read it,
+// the checks, the agent's own steps and that sample's history below follow (afterReread).
 
-export const PATIENCE = { gapMs: 1000, maxOneWaitMs: 30000, maxWaitMs: 150000, reserveMs: 20000 };
-const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const LOAD = { readMs: 10000, totalMs: 20000 }; // for the readings; for every Groq call in the load
 
-/** `extract` wrapped for the loader: calls at least `gapMs` apart; a rate limit is waited out and retried. */
-export function patientReader(extract, { sleep = sleepFor, now = Date.now, ...limits } = {}) {
-  const { gapMs, maxOneWaitMs, maxWaitMs, reserveMs } = { ...PATIENCE, ...limits };
-  let lastCall = -Infinity;
-  let waited = 0; // across the whole load
-  return async (text, opts) => {
-    for (let attempt = 1; ; attempt += 1) {
-      const gap = lastCall + gapMs - now();
-      if (gap > 0) await sleep(gap);
-      lastCall = now();
-      try {
-        return await extract(text, opts);
-      } catch (err) {
-        if (err?.code !== 'rate_limit') throw err;
-        const wait = Math.min(maxOneWaitMs, Math.max(1000, err.retryAfterMs ?? 2000 * 2 ** (attempt - 1)));
-        if (waited + wait > maxWaitMs || timeLeftMs(now()) - wait < reserveMs) throw err;
-        waited += wait;
-        await sleep(wait);
-      }
-    }
-  };
-}
-
-/** The reader for one load: the patient AI reader with its usual fallback, or none (no AI reader: the rules reader, as before). */
-export const demoReader = () => (extractor.mode === 'groq' ? { extract: patientReader(extractor.extract), fallback: readerFallback() } : null);
+/** Every sample's reading, by sample id: { reading, fellBack }. The same document is read once. */
+const readSamples = async (read) =>
+  Object.fromEntries(await Promise.all(sampleInvoices.map(async (sample) => [sample.id, await withDeadline(Date.now() + LOAD.readMs, () => read(renderInvoiceText(sample)))])));
 
 // Internal demo actors, used only by this loader (they are not accounts and
 // cannot sign in). Two people, so approving and paying stay separate.
@@ -85,8 +53,40 @@ export const DEMO_TIMELINE = Object.freeze({
   rejectGst: '2026-10-05T01:00:00.000Z', // SCP-7790, received 2026-10-02
 });
 
-// `by`: the administrator who pressed Load demo month. `reader`, `pacing`: for the tests.
-export async function loadDemoMonth(by = null, { reader = demoReader(), pacing = {} } = {}) {
+const HISTORY = {
+  clean: [
+    [DEMO_TIMELINE.approveClean, 'approve', { note: 'Matches PO-2041 and the delivery in full.' }, DEMO_APPROVER],
+    [DEMO_TIMELINE.scheduleClean, 'schedule_payment', { method: 'Cheque', scheduledFor: '2026-10-02' }, DEMO_PAYER],
+  ],
+  'quantity-variance': [
+    [DEMO_TIMELINE.approveQuantity, 'approve_received', { note: 'Paying for the 10 pallets received. The other 2 will be paid once they arrive.' }, DEMO_APPROVER],
+    [DEMO_TIMELINE.scheduleQuantity, 'schedule_payment', { method: 'Cheque', scheduledFor: '2026-10-03' }, DEMO_PAYER],
+  ],
+  'gst-error': [[DEMO_TIMELINE.rejectGst, 'reject', { note: 'GST is wrong. Asked the supplier to reissue.' }, DEMO_APPROVER]],
+};
+
+/** What people did next with a sample, at its time in the demo month. */
+async function playHistory(id, sampleId, timeline) {
+  for (const [when, action, input, actor] of HISTORY[sampleId] || []) {
+    timeline.at(when);
+    try {
+      // People's steps last month: the agent's automations do not follow them (the payments
+      // stay the Cheques the bank statement matches). Its own checks above did run them.
+      await performInvoiceAction(id, action, input, actor, { automate: false });
+    } catch {
+      /* not in a state that allows this action */
+    }
+  }
+}
+
+// A sample the AI was too busy to read during the load: its history follows once it is read.
+automationHooks.afterReread = (id, sampleId) => {
+  const timeline = createTimeline();
+  return withTimeline(timeline, () => playHistory(id, sampleId, timeline));
+};
+
+// `by`: the administrator who pressed Load demo month. `read`: for the tests.
+export async function loadDemoMonth(by = null, { read = readInvoiceText } = {}) {
   await resetEverything();
   // Pressing the button happens now, so this entry keeps the real time.
   await recordAudit({
@@ -97,18 +97,20 @@ export async function loadDemoMonth(by = null, { reader = demoReader(), pacing =
     action: 'demo_loaded',
     detail: 'Everything was deleted and the demo month loaded. The audit log is kept.',
   });
-  const timeline = createTimeline();
-  const result = await withPacing(() => withTimeline(timeline, () => loadSamples(timeline, reader)), pacing);
-  // After the timeline: an invoice still waiting for the AI is read again now, not "last month".
-  kickRereads();
+  const result = await withDeadline(Date.now() + LOAD.totalMs, async () => {
+    const readings = await readSamples(read);
+    const timeline = createTimeline();
+    return withTimeline(timeline, () => loadSamples(timeline, readings));
+  });
+  kickRereads({ force: true });
   return result;
 }
 
-async function loadSamples(timeline, reader) {
+async function loadSamples(timeline, readings) {
   const ids = {};
   const submit = async (sample) => {
     const invoice = await Invoice.create({ source: { kind: 'sample', sampleId: sample.id, filename: `${sample.invoiceNumber}.txt` }, rawText: renderInvoiceText(sample) });
-    await processInvoice(invoice, { reader, queueNow: false });
+    await processInvoice(invoice, { ...structuredClone(readings[sample.id]), queueNow: false });
     return invoice._id;
   };
   // Received in the order they are processed: duplicate and quantity checks look
@@ -131,21 +133,11 @@ async function loadSamples(timeline, reader) {
   // month, so the sample bank statement can match them as before. EFT, BPAY
   // and Card now go through the simulated bank on future business days:
   // schedule one from the invoice screen to see that flow.
-  const act = async (when, sampleId, action, input, actor = DEMO_APPROVER) => {
-    timeline.at(when);
-    try {
-      // People's steps last month: the agent's automations do not follow them (the payments
-      // stay the Cheques the bank statement matches). Its own checks above did run them.
-      await performInvoiceAction(ids[sampleId], action, input, actor, { automate: false });
-    } catch {
-      /* not in a state that allows this action */
-    }
-  };
-  await act(DEMO_TIMELINE.approveClean, 'clean', 'approve', { note: 'Matches PO-2041 and the delivery in full.' });
-  await act(DEMO_TIMELINE.scheduleClean, 'clean', 'schedule_payment', { method: 'Cheque', scheduledFor: '2026-10-02' }, DEMO_PAYER);
-  await act(DEMO_TIMELINE.approveQuantity, 'quantity-variance', 'approve_received', { note: 'Paying for the 10 pallets received. The other 2 will be paid once they arrive.' });
-  await act(DEMO_TIMELINE.scheduleQuantity, 'quantity-variance', 'schedule_payment', { method: 'Cheque', scheduledFor: '2026-10-03' }, DEMO_PAYER);
-  await act(DEMO_TIMELINE.rejectGst, 'gst-error', 'reject', { note: 'GST is wrong. Asked the supplier to reissue.' });
+  // A sample still waiting for the AI has its steps once it is read (afterReread, below).
+  for (const sampleId of Object.keys(HISTORY)) {
+    const waits = await Invoice.updateOne({ _id: ids[sampleId], 'reread.status': 'waiting' }, { $set: { 'reread.demo': sampleId } });
+    if (!waits.matchedCount) await playHistory(ids[sampleId], sampleId, timeline);
+  }
 
   const counts = {};
   for (const invoice of await Invoice.find().select('status').lean()) counts[invoice.status] = (counts[invoice.status] || 0) + 1;

@@ -199,6 +199,19 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
     await page.locator('.shell[data-busy=demo]').waitFor({ timeout: 15000 });
     await expect(page.locator('.shell[data-busy=demo]')).toHaveCount(0, { timeout: 10 * 60000 });
   };
+  // With the AI on, Groq's limits make some invoices wait: the agent reads them in the background after
+  // the load, while a page is open. Returns the seconds until nothing waits; fails after 8 minutes.
+  const agentFinished = async (page) => {
+    const t0 = Date.now();
+    await expect
+      .poll(async () => (await (await page.context().request.post('/api/agent/queue', { headers: { 'x-foa-request': '1', origin: ORIGIN } })).json()).waiting ?? 0, {
+        message: 'invoices still waiting for the agent',
+        timeout: 8 * 60000,
+        intervals: [5000],
+      })
+      .toBe(0);
+    return Math.round((Date.now() - t0) / 1000);
+  };
   // Ask the agent (the drawer on every Simple screen); the answer's text.
   const askAgent = async (page, question) => {
     await page.locator('.ask-fab').click();
@@ -275,9 +288,13 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
       'admin',
       'Load demo month',
       async () => {
+        const t0 = Date.now();
         await loadDemoMonth(ada);
+        const loaded = ((Date.now() - t0) / 1000).toFixed(1);
+        const waited = await agentFinished(ada);
         await home(ada);
         await expect(ada.locator('.cc-table tbody tr')).toHaveCount(ROWS, { timeout: 30000 });
+        return { note: `The load took ${loaded} s; the agent finished reading in the background ${waited} s later.` };
       },
       { hard: true, slowOk: true },
     );
@@ -1095,6 +1112,7 @@ test('Simple view demo rehearsal', async ({ browser }, testInfo) => {
         const t0 = Date.now();
         await loadDemoMonth(ada);
         reloadMs = Date.now() - t0;
+        await agentFinished(ada);
         const t1 = Date.now();
         await Promise.all(Object.values(people).map(({ page }) => home(page)));
         refreshMs = Date.now() - t1;
